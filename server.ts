@@ -1,0 +1,2065 @@
+import 'dotenv/config';
+import express, { type Response } from 'express';
+import path from 'path';
+import fs from 'fs';
+import crypto from 'crypto';
+import { createServer as createViteServer } from 'vite';
+import { createInitialSlots, getDb, makeId, saveDb, type StoredAdwafaUser } from './server/adwafaStore.ts';
+import { formatSupabaseDbError, getServerSupabaseClient } from './server/supabaseServer.ts';
+import {
+  hashPassword,
+  requireAdmin,
+  requireAuth,
+  revokeSessionToken,
+  safeCompareStrings,
+  signSessionToken,
+  verifyPassword,
+  type AuthedRequest,
+} from './server/auth.ts';
+import {
+  createRazorpayOrder,
+  getAdwafaIntegrationStatus,
+  verifyRazorpaySignature,
+} from './server/adwafaIntegrations.ts';
+import { evaluateTrackingEvent } from './server/adwafaBotFilter.ts';
+import type {
+  AdFormat,
+  Campaign,
+  CampaignStatus,
+  ContactInquiry,
+  InvoiceRecord,
+  MediaAsset,
+  OwnerVideoAd,
+  PaymentRecord,
+  PricingModel,
+  ServiceRequest,
+  UserAccount,
+} from './src/types/adwafa.ts';
+
+const UPLOADS_DIR = path.resolve(process.cwd(), 'server', 'uploads');
+if (!fs.existsSync(UPLOADS_DIR)) {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+}
+
+const IMAGE_MIME_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
+
+const VIDEO_MIME_EXT: Record<string, string> = {
+  'video/mp4': 'mp4',
+  'video/x-mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+  'video/x-m4v': 'm4v',
+  'video/ogg': 'ogv',
+  'video/x-matroska': 'mkv',
+};
+
+const EXT_MEDIA_TYPE: Record<string, { ext: string; mediaType: 'image' | 'video' }> = {
+  png: { ext: 'png', mediaType: 'image' },
+  jpg: { ext: 'jpg', mediaType: 'image' },
+  jpeg: { ext: 'jpg', mediaType: 'image' },
+  webp: { ext: 'webp', mediaType: 'image' },
+  gif: { ext: 'gif', mediaType: 'image' },
+  mp4: { ext: 'mp4', mediaType: 'video' },
+  m4v: { ext: 'm4v', mediaType: 'video' },
+  webm: { ext: 'webm', mediaType: 'video' },
+  mov: { ext: 'mov', mediaType: 'video' },
+  ogv: { ext: 'ogv', mediaType: 'video' },
+  mkv: { ext: 'mkv', mediaType: 'video' },
+};
+
+const VIDEO_EXT_PATTERN = /\.(mp4|m4v|webm|mov|ogv|mkv)(\?|$)/i;
+
+function resolveUploadType(rawMime: string, fileName: string): { ext: string; mediaType: 'image' | 'video' } | null {
+  const mime = String(rawMime || '').split(';')[0].trim().toLowerCase();
+  if (IMAGE_MIME_EXT[mime]) return { ext: IMAGE_MIME_EXT[mime], mediaType: 'image' };
+  if (VIDEO_MIME_EXT[mime]) return { ext: VIDEO_MIME_EXT[mime], mediaType: 'video' };
+  const extMatch = /\.([a-z0-9]+)$/i.exec(String(fileName || '').trim());
+  if (extMatch) {
+    const mapped = EXT_MEDIA_TYPE[extMatch[1].toLowerCase()];
+    if (mapped) return mapped;
+  }
+  return null;
+}
+
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_VIDEO_BYTES = 50 * 1024 * 1024; // 50 MB
+
+function sanitizeUser(u: StoredAdwafaUser): UserAccount {
+  return {
+    id: u.id,
+    email: u.email,
+    fullName: u.fullName,
+    companyName: u.companyName,
+    phone: u.phone,
+    role: u.role,
+    createdAt: u.createdAt,
+  };
+}
+
+function isValidEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+}
+
+function isValidHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim());
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function isSafeCtaLink(raw: string): boolean {
+  const val = raw.trim();
+  if (!val) return true;
+  if (val.startsWith('/') && !val.startsWith('//')) return true;
+  return isValidHttpUrl(val);
+}
+
+function isSafeMediaUrl(raw: string): boolean {
+  const val = raw.trim();
+  if (!val) return false;
+  if (val.startsWith('/src/assets/') || val.startsWith('/assets/') || val.startsWith('/uploads/')) return true;
+  return isValidHttpUrl(val);
+}
+
+function logActivity(actorEmail: string, actorRole: string, action: string, details: string): void {
+  const db = getDb();
+  db.activityLogs.unshift({
+    id: makeId('log'),
+    actorEmail,
+    actorRole,
+    action,
+    details,
+    createdAt: new Date().toISOString(),
+  });
+  if (db.activityLogs.length > 400) {
+    db.activityLogs = db.activityLogs.slice(0, 400);
+  }
+}
+
+function sendCsv(res: Response, filename: string, headers: string[], rows: Array<Array<string | number>>): void {
+  const escapeCell = (val: string | number) => {
+    const s = String(val ?? '');
+    if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+      return `"${s.replace(/"/g, '""')}"`;
+    }
+    return s;
+  };
+  const csv = [headers.map(escapeCell).join(','), ...rows.map((r) => r.map(escapeCell).join(','))].join('\n');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(csv);
+}
+
+function isCampaignEligible(c: Campaign): boolean {
+  if (c.status !== 'active') return false;
+  if (c.paymentStatus !== 'paid') return false;
+  const today = new Date().toISOString().slice(0, 10);
+  if (c.startDate && today < c.startDate) return false;
+  if (c.endDate && today > c.endDate) return false;
+  if (c.pricingModel !== 'monthly' && c.remainingBalance < c.unitRate) return false;
+  return true;
+}
+
+function generateInvoiceForPayment(db: ReturnType<typeof getDb>, payment: PaymentRecord): InvoiceRecord {
+  const existing = db.invoices.find((i) => i.paymentId === payment.id);
+  if (existing) return existing;
+  const gstRate = 18;
+  const subtotalInr = Number((payment.amountInr / (1 + gstRate / 100)).toFixed(2));
+  const gstAmountInr = Number((payment.amountInr - subtotalInr).toFixed(2));
+  const invNumber = `ADW-${new Date().getFullYear()}-${db.invoiceCounter++}`;
+  const inv: InvoiceRecord = {
+    id: makeId('inv'),
+    invoiceNumber: invNumber,
+    paymentId: payment.id,
+    advertiserId: payment.advertiserId,
+    advertiserEmail: payment.advertiserEmail,
+    companyName: payment.companyName,
+    lineDescription: payment.description,
+    subtotalInr,
+    gstRate,
+    gstAmountInr,
+    totalInr: payment.amountInr,
+    status: payment.status === 'paid' ? 'paid' : 'pending',
+    issuedAt: new Date().toISOString(),
+  };
+  db.invoices.unshift(inv);
+  return inv;
+}
+
+function activateCampaignAfterPayment(db: ReturnType<typeof getDb>, campaignId: string | null, amountInr: number): void {
+  if (!campaignId) return;
+  const camp = db.campaigns.find((c) => c.id === campaignId);
+  if (!camp) return;
+  camp.paymentStatus = 'paid';
+  if (camp.pricingModel !== 'monthly') {
+    camp.budget = Number((camp.budget + (camp.amountSpent === 0 && camp.remainingBalance === 0 && camp.budget >= amountInr ? 0 : amountInr)).toFixed(2));
+    camp.remainingBalance = Number((camp.remainingBalance + amountInr).toFixed(2));
+  }
+  if (camp.status === 'pending_payment') {
+    camp.status = 'pending_review';
+  } else if (camp.status === 'budget_exhausted' && camp.remainingBalance >= camp.unitRate) {
+    camp.status = 'active';
+  }
+  camp.updatedAt = new Date().toISOString();
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '30mb' }));
+  app.use((err: { type?: string; status?: number }, _req: express.Request, res: Response, next: express.NextFunction) => {
+    if (err && (err.type === 'entity.too.large' || err.status === 413)) {
+      res.status(413).json({ error: 'Upload payload is too large. Please upload a video under 50 MB or image under 10 MB.' });
+      return;
+    }
+    next(err);
+  });
+  app.use(
+    '/uploads',
+    express.static(UPLOADS_DIR, {
+      maxAge: '7d',
+      setHeaders: (res, filePath) => {
+        const lower = filePath.toLowerCase();
+        if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) res.setHeader('Content-Type', 'video/mp4');
+        else if (lower.endsWith('.webm')) res.setHeader('Content-Type', 'video/webm');
+        else if (lower.endsWith('.mov')) res.setHeader('Content-Type', 'video/quicktime');
+        else if (lower.endsWith('.ogv')) res.setHeader('Content-Type', 'video/ogg');
+      },
+    })
+  );
+
+  // =========================================================================
+  // PUBLIC SITE DATA & INTEGRATIONS
+  // =========================================================================
+  app.get('/api/public/site-data', (_req, res) => {
+    const db = getDb();
+    const slots = db.mainBannerSlots.map((slot) => {
+      const assigned = slot.campaignId ? db.campaigns.find((c) => c.id === slot.campaignId) : undefined;
+      const validCampaign = assigned && isCampaignEligible(assigned) ? assigned : null;
+      return {
+        ...slot,
+        campaign: validCampaign,
+      };
+    });
+
+    const smallBannerAds = db.campaigns
+      .filter((c) => c.format === 'small_banner' && isCampaignEligible(c))
+      .sort((a, b) => b.unitRate - a.unitRate || b.createdAt.localeCompare(a.createdAt));
+
+    const nativeAds = db.campaigns
+      .filter((c) => c.format === 'native_ad' && isCampaignEligible(c))
+      .sort((a, b) => b.unitRate - a.unitRate || b.createdAt.localeCompare(a.createdAt));
+
+    const stickyAds = db.campaigns
+      .filter((c) => c.format === 'sticky_ad' && isCampaignEligible(c))
+      .sort((a, b) => b.unitRate - a.unitRate || b.createdAt.localeCompare(a.createdAt));
+
+    const interstitialAds = db.campaigns
+      .filter((c) => c.format === 'interstitial_ad' && isCampaignEligible(c))
+      .sort((a, b) => b.unitRate - a.unitRate || b.createdAt.localeCompare(a.createdAt));
+
+    const sponsoredReminderAds = db.campaigns
+      .filter((c) => c.format === 'sponsored_reminder' && isCampaignEligible(c))
+      .sort((a, b) => b.unitRate - a.unitRate || b.createdAt.localeCompare(a.createdAt));
+
+    const videoAds = db.campaigns
+      .filter((c) => c.format === 'video_ad' && isCampaignEligible(c))
+      .sort((a, b) => b.unitRate - a.unitRate || b.createdAt.localeCompare(a.createdAt));
+
+    res.json({
+      content: db.siteContent,
+      pricing: db.pricing,
+      upiConfig: db.upiConfig,
+      mainBannerSlots: slots,
+      smallBannerAds,
+      nativeAds,
+      stickyAds,
+      interstitialAds,
+      sponsoredReminderAds,
+      videoAds,
+      ownerVideoAds: db.ownerVideoAds.filter((v) => v.enabled),
+      integrations: getAdwafaIntegrationStatus(),
+    });
+  });
+
+  // =========================================================================
+  // REAL TRACKING WITH INVALID CLICK / BOT DETECTION & AUTO BUDGET CONTROL
+  // =========================================================================
+  app.post('/api/track', (req, res) => {
+    const { campaignId, eventType } = req.body ?? {};
+    if (!campaignId || !['impression', 'click', 'video_view'].includes(eventType)) {
+      res.status(400).json({ error: 'Valid campaignId and eventType are required.' });
+      return;
+    }
+    const db = getDb();
+    const camp = db.campaigns.find((c) => c.id === campaignId);
+    if (!camp) {
+      res.status(404).json({ error: 'Campaign not found.' });
+      return;
+    }
+
+    const clientIp = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? 'unknown').split(',')[0].trim();
+    const userAgent = String(req.headers['user-agent'] ?? '');
+    const check = evaluateTrackingEvent({
+      ip: clientIp,
+      userAgent,
+      campaignId: camp.id,
+      eventType,
+    });
+
+    let amountCharged = 0;
+    if (!check.valid) {
+      if (eventType === 'click') camp.blockedClicks += 1;
+      if (eventType === 'impression') camp.blockedImpressions += 1;
+    } else if (isCampaignEligible(camp)) {
+      if (eventType === 'impression') {
+        camp.impressions += 1;
+      } else if (eventType === 'click') {
+        camp.clicks += 1;
+        if (camp.pricingModel === 'cpc' && camp.unitRate > 0) {
+          amountCharged = Math.min(camp.unitRate, camp.remainingBalance);
+          camp.amountSpent = Number((camp.amountSpent + amountCharged).toFixed(2));
+          camp.remainingBalance = Number(Math.max(0, camp.remainingBalance - amountCharged).toFixed(2));
+          if (camp.remainingBalance < camp.unitRate) {
+            camp.status = 'budget_exhausted';
+          }
+        }
+      } else if (eventType === 'video_view') {
+        camp.videoViews += 1;
+        if (camp.pricingModel === 'cpv' && camp.unitRate > 0) {
+          amountCharged = Math.min(camp.unitRate, camp.remainingBalance);
+          camp.amountSpent = Number((camp.amountSpent + amountCharged).toFixed(2));
+          camp.remainingBalance = Number(Math.max(0, camp.remainingBalance - amountCharged).toFixed(2));
+          if (camp.remainingBalance < camp.unitRate) {
+            camp.status = 'budget_exhausted';
+          }
+        }
+      }
+      camp.updatedAt = new Date().toISOString();
+    }
+
+    db.trackingEvents.unshift({
+      id: makeId('trk'),
+      campaignId: camp.id,
+      campaignTitle: camp.title,
+      format: camp.format,
+      eventType,
+      valid: check.valid,
+      blockReason: check.blockReason,
+      ipHash: check.ipHash,
+      userAgentSummary: check.uaSummary,
+      amountCharged,
+      createdAt: new Date().toISOString(),
+    });
+    if (db.trackingEvents.length > 2000) {
+      db.trackingEvents = db.trackingEvents.slice(0, 2000);
+    }
+
+    saveDb(db);
+    res.json({
+      ok: true,
+      valid: check.valid,
+      blockReason: check.blockReason,
+      status: camp.status,
+      targetWebsiteUrl: camp.targetWebsiteUrl,
+    });
+  });
+
+  // =========================================================================
+  // PUBLIC INQUIRIES & SERVICE REQUESTS
+  // =========================================================================
+  app.post('/api/public/inquiries', async (req, res) => {
+    const { name, email, phone, company, topic, budgetRange, message } = req.body ?? {};
+    if (!name || !email || !isValidEmail(String(email)) || !message) {
+      res.status(400).json({ error: 'Name, valid email address, and message are required.' });
+      return;
+    }
+
+    const inquiry: ContactInquiry = {
+      id: makeId('inq'),
+      name: String(name).trim().slice(0, 120),
+      email: String(email).trim().toLowerCase().slice(0, 160),
+      phone: String(phone ?? '').trim().slice(0, 40),
+      company: String(company ?? '').trim().slice(0, 140),
+      topic: String(topic ?? 'General Advertising Inquiry').trim().slice(0, 120),
+      budgetRange: String(budgetRange ?? 'Not specified').trim().slice(0, 80),
+      message: String(message).trim().slice(0, 2000),
+      status: 'new',
+      adminNotes: '',
+      createdAt: new Date().toISOString(),
+    };
+
+    const sb = getServerSupabaseClient();
+    if (!sb.configured || !sb.client) {
+      res.status(503).json({
+        error: sb.error || 'Supabase server credentials are not configured.',
+        code: 'SUPABASE_NOT_CONFIGURED',
+      });
+      return;
+    }
+
+    try {
+      const { data: insertedRow, error: insertError } = await sb.client
+        .from('inquiries')
+        .insert({
+          id: inquiry.id,
+          name: inquiry.name,
+          email: inquiry.email,
+          phone: inquiry.phone,
+          company: inquiry.company,
+          topic: inquiry.topic,
+          budget_range: inquiry.budgetRange,
+          message: inquiry.message,
+          status: inquiry.status,
+          admin_notes: inquiry.adminNotes,
+          created_at: inquiry.createdAt,
+        })
+        .select('*')
+        .single();
+
+      if (insertError || !insertedRow) {
+        const formatted = formatSupabaseDbError(
+          insertError ?? { message: 'Supabase insert returned no row.' }
+        );
+        res.status(formatted.status).json(formatted.body);
+        return;
+      }
+
+      const persisted: ContactInquiry = {
+        id: String(insertedRow.id),
+        name: String(insertedRow.name),
+        email: String(insertedRow.email),
+        phone: String(insertedRow.phone ?? ''),
+        company: String(insertedRow.company ?? ''),
+        topic: String(insertedRow.topic ?? ''),
+        budgetRange: String(insertedRow.budget_range ?? ''),
+        message: String(insertedRow.message ?? ''),
+        status: insertedRow.status as ContactInquiry['status'],
+        adminNotes: String(insertedRow.admin_notes ?? ''),
+        createdAt: String(insertedRow.created_at),
+      };
+
+      const db = getDb();
+      db.inquiries.unshift(persisted);
+      logActivity(persisted.email, 'public', 'CONTACT_INQUIRY', `Inquiry from ${persisted.name} (${persisted.topic})`);
+      saveDb(db);
+
+      res.status(201).json({
+        inquiry: persisted,
+        persistedTo: 'supabase',
+        message: 'Inquiry submitted and saved to Supabase.',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unexpected error inserting inquiry into Supabase.';
+      res.status(502).json({ error: msg, code: 'SUPABASE_REQUEST_FAILED' });
+    }
+  });
+
+  function mapServiceRequestRow(row: Record<string, unknown>): ServiceRequest {
+    return {
+      id: String(row.id),
+      serviceType:
+        row.service_type === 'youtube_instagram_ads' ? 'youtube_instagram_ads' : 'ai_video_creation',
+      fullName: String(row.full_name ?? ''),
+      email: String(row.email ?? ''),
+      phone: String(row.phone ?? ''),
+      companyName: String(row.company_name ?? ''),
+      platformFocus: row.platform_focus ? String(row.platform_focus) : '',
+      budgetInr: Number(row.budget_inr ?? 0),
+      packageSelected: String(row.package_selected ?? ''),
+      brief: String(row.brief ?? ''),
+      status: row.status as ServiceRequest['status'],
+      adminNotes: String(row.admin_notes ?? ''),
+      createdAt: String(row.created_at),
+    };
+  }
+
+  app.post('/api/public/service-requests', async (req, res) => {
+    const b = req.body ?? {};
+    const serviceType = b.serviceType === 'youtube_instagram_ads' ? 'youtube_instagram_ads' : 'ai_video_creation';
+    if (!b.fullName || !b.email || !isValidEmail(String(b.email)) || !b.brief) {
+      res.status(400).json({ error: 'Full name, valid email, and project brief are required.' });
+      return;
+    }
+
+    const parsedBudget = Number(b.budgetInr || 0);
+    const sr: ServiceRequest = {
+      id: makeId('srv'),
+      serviceType,
+      fullName: String(b.fullName).trim().slice(0, 120),
+      email: String(b.email).trim().toLowerCase().slice(0, 160),
+      phone: String(b.phone ?? '').trim().slice(0, 40),
+      companyName: String(b.companyName ?? '').trim().slice(0, 140),
+      platformFocus: String(b.platformFocus ?? '').trim().slice(0, 120),
+      budgetInr: Number.isFinite(parsedBudget) ? Math.max(0, parsedBudget) : 0,
+      packageSelected: String(b.packageSelected ?? '').trim().slice(0, 120),
+      brief: String(b.brief).trim().slice(0, 2500),
+      status: 'new',
+      adminNotes: '',
+      createdAt: new Date().toISOString(),
+    };
+
+    const sb = getServerSupabaseClient();
+    if (!sb.configured || !sb.client) {
+      res.status(503).json({
+        error: sb.error || 'Supabase server credentials are not configured.',
+        code: 'SUPABASE_NOT_CONFIGURED',
+      });
+      return;
+    }
+
+    try {
+      const { data: insertedRow, error: insertError } = await sb.client
+        .from('service_requests')
+        .insert({
+          id: sr.id,
+          user_id: null,
+          service_type: sr.serviceType,
+          full_name: sr.fullName,
+          email: sr.email,
+          phone: sr.phone,
+          company_name: sr.companyName,
+          platform_focus: sr.platformFocus || null,
+          budget_inr: sr.budgetInr,
+          package_selected: sr.packageSelected,
+          brief: sr.brief,
+          status: sr.status,
+          admin_notes: sr.adminNotes,
+          created_at: sr.createdAt,
+        })
+        .select('*')
+        .single();
+
+      if (insertError || !insertedRow) {
+        const formatted = formatSupabaseDbError(
+          insertError ?? { message: 'Supabase insert returned no row.' }
+        );
+        res.status(formatted.status).json(formatted.body);
+        return;
+      }
+
+      const persisted = mapServiceRequestRow(insertedRow as Record<string, unknown>);
+      const db = getDb();
+      db.serviceRequests.unshift(persisted);
+      logActivity(
+        persisted.email,
+        'public',
+        'SERVICE_REQUEST',
+        `Requested ${serviceType}: ${persisted.packageSelected || 'Custom'}`
+      );
+      saveDb(db);
+
+      res.status(201).json({
+        request: persisted,
+        persistedTo: 'supabase',
+        message: 'Brief received and saved to Supabase! Our creative team will reach out with a timeline and invoice.',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unexpected error inserting service request into Supabase.';
+      res.status(502).json({ error: msg, code: 'SUPABASE_REQUEST_FAILED' });
+    }
+  });
+
+  // Public UPI payment submission rate limiter (simple IP window)
+  const publicUpiHits = new Map<string, number[]>();
+
+  app.post('/api/public/payments/upi-submit', (req, res) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+    const now = Date.now();
+    const recent = (publicUpiHits.get(ip) || []).filter((ts) => now - ts < 10 * 60 * 1000);
+    if (recent.length >= 10) {
+      res.status(429).json({ error: 'Too many submissions from this IP. Please try again in a few minutes.' });
+      return;
+    }
+    recent.push(now);
+    publicUpiHits.set(ip, recent);
+
+    const db = getDb();
+    if (!db.upiConfig.enabled || (!db.upiConfig.upiId.trim() && !db.upiConfig.customQrUrl.trim())) {
+      res.status(503).json({ error: 'UPI payments are not configured by the site owner yet.' });
+      return;
+    }
+
+    const { payerName, payerEmail, payerPhone, companyName, purpose, amountInr, referenceNumber } = req.body ?? {};
+    const cleanRef = String(referenceNumber || '').trim().slice(0, 120);
+    const cleanName = String(payerName || '').trim().slice(0, 120);
+    const cleanEmail = String(payerEmail || '').trim().toLowerCase().slice(0, 160);
+    const cleanPhone = String(payerPhone || '').trim().slice(0, 24);
+    const cleanCompany = String(companyName || cleanName).trim().slice(0, 120);
+    const cleanPurpose = String(purpose || 'ADWAFA Direct UPI Payment').trim().slice(0, 160);
+    const amt = Number(amountInr);
+
+    if (!cleanName || !isValidEmail(cleanEmail)) {
+      res.status(400).json({ error: 'Valid name and email address are required.' });
+      return;
+    }
+    if (!Number.isFinite(amt) || amt < 1 || amt > 500000) {
+      res.status(400).json({ error: 'Payment amount must be between ₹1 and ₹5,00,000.' });
+      return;
+    }
+    if (cleanRef.length < 6) {
+      res.status(400).json({ error: 'Please enter a valid 12-digit UPI UTR / Transaction Reference ID.' });
+      return;
+    }
+    const dup = db.payments.find(
+      (p) => p.status !== 'failed' && p.referenceNumber.toLowerCase() === cleanRef.toLowerCase()
+    );
+    if (dup) {
+      res.status(409).json({ error: 'This UTR / Transaction Reference ID has already been submitted.' });
+      return;
+    }
+
+    const payment: PaymentRecord = {
+      id: makeId('pay'),
+      campaignId: null,
+      advertiserId: 'public_guest',
+      advertiserEmail: cleanEmail,
+      companyName: cleanCompany,
+      payerName: cleanName,
+      payerPhone: cleanPhone,
+      description: cleanPurpose,
+      amountInr: Math.round(amt * 100) / 100,
+      provider: 'manual_upi_bank',
+      upiIdUsed: db.upiConfig.upiId.trim() || 'QR Scan Payment',
+      referenceNumber: cleanRef,
+      status: 'pending_verification',
+      createdAt: new Date().toISOString(),
+    };
+    db.payments.unshift(payment);
+    const invoice = generateInvoiceForPayment(db, payment);
+    logActivity(cleanEmail, 'public', 'UPI_PAYMENT_SUBMITTED', `Public UPI ₹${payment.amountInr} ref ${cleanRef}`);
+    saveDb(db);
+
+    res.status(201).json({
+      payment,
+      invoice,
+      message: 'UPI payment details submitted! The Owner will verify your UTR reference and mark your invoice paid.',
+    });
+  });
+
+  // =========================================================================
+  // AUTHENTICATION (ADVERTISER + OWNER-ONLY ADMIN)
+  // =========================================================================
+  app.get('/api/auth/admin-status', (_req, res) => {
+    const db = getDb();
+    const hasEnvPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
+    const hasClaimedAdmin = db.users.some((u) => u.role === 'admin');
+    res.json({
+      hasEnvPasscode,
+      hasClaimedAdmin,
+      needsBootstrap: !hasEnvPasscode && !hasClaimedAdmin,
+    });
+  });
+
+  app.post('/api/auth/bootstrap-admin', (req, res) => {
+    const db = getDb();
+    const hasEnvPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
+    const hasClaimedAdmin = db.users.some((u) => u.role === 'admin');
+    if (hasEnvPasscode || hasClaimedAdmin) {
+      res.status(409).json({ error: 'Owner admin access is already configured. Please sign in.' });
+      return;
+    }
+    const { email, fullName, password } = req.body ?? {};
+    if (!email || !isValidEmail(String(email)) || !password || String(password).length < 8) {
+      res.status(400).json({ error: 'Valid owner email and password (minimum 8 characters) are required.' });
+      return;
+    }
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const { hash, salt } = hashPassword(String(password));
+    const owner: StoredAdwafaUser = {
+      id: makeId('usr'),
+      email: normalizedEmail,
+      fullName: String(fullName || 'Platform Owner').trim().slice(0, 100),
+      companyName: 'ADWAFA',
+      phone: '',
+      role: 'admin',
+      passwordHash: hash,
+      passwordSalt: salt,
+      createdAt: new Date().toISOString(),
+    };
+    db.users.push(owner);
+    logActivity(owner.email, 'admin', 'BOOTSTRAP_OWNER', 'Claimed first-run owner admin credentials.');
+    saveDb(db);
+    const token = signSessionToken({ userId: owner.id, email: owner.email, role: 'admin' });
+    res.status(201).json({ token, user: sanitizeUser(owner) });
+  });
+
+  app.post('/api/auth/admin-login', (req, res) => {
+    const { email, password } = req.body ?? {};
+    const db = getDb();
+    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+
+    if (envPasscode && typeof password === 'string' && safeCompareStrings(password, envPasscode)) {
+      const normalizedEmail = email && isValidEmail(String(email)) ? String(email).trim().toLowerCase() : 'owner@adwafa.com';
+      let owner = db.users.find((u) => u.role === 'admin' && u.email === normalizedEmail);
+      if (!owner) {
+        const { hash, salt } = hashPassword(crypto.randomBytes(24).toString('hex'));
+        owner = {
+          id: makeId('usr'),
+          email: normalizedEmail,
+          fullName: 'Platform Owner',
+          companyName: 'ADWAFA',
+          phone: '',
+          role: 'admin',
+          passwordHash: hash,
+          passwordSalt: salt,
+          createdAt: new Date().toISOString(),
+        };
+        db.users.push(owner);
+        saveDb(db);
+      }
+      const token = signSessionToken({ userId: owner.id, email: owner.email, role: 'admin' });
+      logActivity(owner.email, 'admin', 'ADMIN_LOGIN', 'Signed in via ADMIN_PASSCODE.');
+      saveDb(db);
+      res.json({ token, user: sanitizeUser(owner) });
+      return;
+    }
+
+    if (!email || !password) {
+      res.status(400).json({ error: 'Email and password are required.' });
+      return;
+    }
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const adminUser = db.users.find((u) => u.email === normalizedEmail && u.role === 'admin');
+    if (!adminUser || !verifyPassword(String(password), adminUser.passwordHash, adminUser.passwordSalt)) {
+      res.status(401).json({ error: 'Invalid owner credentials.' });
+      return;
+    }
+    const token = signSessionToken({ userId: adminUser.id, email: adminUser.email, role: 'admin' });
+    logActivity(adminUser.email, 'admin', 'ADMIN_LOGIN', 'Signed in to Owner Admin Portal.');
+    saveDb(db);
+    res.json({ token, user: sanitizeUser(adminUser) });
+  });
+
+  app.post('/api/auth/register', (req, res) => {
+    const { email, password, fullName, companyName, phone } = req.body ?? {};
+    if (!email || !isValidEmail(String(email)) || !password || String(password).length < 8 || !fullName) {
+      res.status(400).json({ error: 'Full name, valid email, and password (minimum 8 characters) are required.' });
+      return;
+    }
+    const db = getDb();
+    const normalizedEmail = String(email).trim().toLowerCase();
+    if (db.users.some((u) => u.email === normalizedEmail)) {
+      res.status(409).json({ error: 'An account with this email already exists.' });
+      return;
+    }
+    const { hash, salt } = hashPassword(String(password));
+    const user: StoredAdwafaUser = {
+      id: makeId('usr'),
+      email: normalizedEmail,
+      fullName: String(fullName).trim().slice(0, 100),
+      companyName: String(companyName || fullName).trim().slice(0, 140),
+      phone: String(phone ?? '').trim().slice(0, 40),
+      role: 'advertiser',
+      passwordHash: hash,
+      passwordSalt: salt,
+      createdAt: new Date().toISOString(),
+    };
+    db.users.push(user);
+    logActivity(user.email, 'advertiser', 'REGISTER', `New advertiser registered: ${user.companyName}`);
+    saveDb(db);
+    const token = signSessionToken({ userId: user.id, email: user.email, role: 'advertiser' });
+    res.status(201).json({ token, user: sanitizeUser(user) });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const { email, password } = req.body ?? {};
+    if (!email || !password) {
+      res.status(400).json({ error: 'Email and password are required.' });
+      return;
+    }
+    const db = getDb();
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const user = db.users.find((u) => u.email === normalizedEmail);
+    if (!user || !verifyPassword(String(password), user.passwordHash, user.passwordSalt)) {
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+    const token = signSessionToken({ userId: user.id, email: user.email, role: user.role });
+    res.json({ token, user: sanitizeUser(user) });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const header = req.headers.authorization;
+    if (header && header.startsWith('Bearer ')) {
+      revokeSessionToken(header.slice('Bearer '.length).trim());
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
+    const db = getDb();
+    const user = db.users.find((u) => u.id === req.session!.userId);
+    if (!user) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+    res.json({ user: sanitizeUser(user) });
+  });
+
+  // =========================================================================
+  // SECURE MEDIA UPLOAD (STREAMING BINARY + BASE64 FALLBACK FOR IMAGES & VIDEOS)
+  // =========================================================================
+  app.post('/api/upload-binary', requireAuth, (req: AuthedRequest, res) => {
+    const rawHeaderName = String(req.headers['x-file-name'] || 'upload.bin');
+    let decodedFileName = rawHeaderName;
+    try {
+      decodedFileName = decodeURIComponent(rawHeaderName);
+    } catch {
+      decodedFileName = rawHeaderName;
+    }
+    const contentType = String(req.headers['content-type'] || '');
+    const resolvedType = resolveUploadType(contentType, decodedFileName);
+    if (!resolvedType) {
+      res.status(400).json({
+        error: 'Unsupported file format. Allowed: PNG, JPG, WebP, GIF, MP4, WebM, MOV, M4V, OGV, MKV.',
+      });
+      return;
+    }
+
+    const maxBytes = resolvedType.mediaType === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+    const declaredLength = Number(req.headers['content-length'] || 0);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      res.status(413).json({
+        error:
+          resolvedType.mediaType === 'video'
+            ? 'Video size must be 50 MB or less.'
+            : 'Image size must be 10 MB or less.',
+      });
+      return;
+    }
+
+    const safeName = `${crypto.randomUUID()}.${resolvedType.ext}`;
+    const resolvedPath = path.resolve(UPLOADS_DIR, safeName);
+    if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
+      res.status(400).json({ error: 'Invalid target file path.' });
+      return;
+    }
+
+    const writeStream = fs.createWriteStream(resolvedPath);
+    let receivedBytes = 0;
+    let settled = false;
+
+    const failAndCleanup = (status: number, message: string) => {
+      if (settled) return;
+      settled = true;
+      writeStream.destroy();
+      fs.unlink(resolvedPath, () => {});
+      if (!res.headersSent) {
+        res.status(status).json({ error: message });
+      }
+    };
+
+    req.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      receivedBytes += chunk.length;
+      if (receivedBytes > maxBytes) {
+        req.pause();
+        failAndCleanup(
+          413,
+          resolvedType.mediaType === 'video'
+            ? 'Video size must be 50 MB or less.'
+            : 'Image size must be 10 MB or less.'
+        );
+        return;
+      }
+      if (!writeStream.write(chunk)) {
+        req.pause();
+        writeStream.once('drain', () => {
+          if (!settled) req.resume();
+        });
+      }
+    });
+
+    req.on('end', () => {
+      if (settled) return;
+      if (receivedBytes === 0) {
+        failAndCleanup(400, 'Empty file received. Please select a valid image or video file.');
+        return;
+      }
+      writeStream.end(() => {
+        if (settled) return;
+        settled = true;
+        const db = getDb();
+        const asset: MediaAsset = {
+          id: makeId('med'),
+          ownerId: req.session!.userId,
+          fileName: String(decodedFileName || safeName).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120),
+          fileUrl: `/uploads/${safeName}`,
+          mediaType: resolvedType.mediaType,
+          sizeBytes: receivedBytes,
+          storageProvider: 'local_disk',
+          createdAt: new Date().toISOString(),
+        };
+        db.mediaAssets.unshift(asset);
+        saveDb(db);
+        res.status(201).json({ asset });
+      });
+    });
+
+    req.on('error', () => {
+      failAndCleanup(500, 'Upload interrupted. Please try again.');
+    });
+    writeStream.on('error', () => {
+      failAndCleanup(500, 'Could not save uploaded file to server disk.');
+    });
+  });
+
+  app.post('/api/upload', requireAuth, (req: AuthedRequest, res) => {
+    const { dataUrl, fileName } = req.body ?? {};
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
+      res.status(400).json({ error: 'Valid base64 dataUrl is required.' });
+      return;
+    }
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx === -1) {
+      res.status(400).json({ error: 'Malformed file data payload.' });
+      return;
+    }
+    const header = dataUrl.slice(5, commaIdx);
+    const base64Body = dataUrl.slice(commaIdx + 1);
+    if (!/;base64$/i.test(header)) {
+      res.status(400).json({ error: 'Malformed base64 file encoding.' });
+      return;
+    }
+    const mime = header.split(';')[0].trim().toLowerCase();
+    const resolvedType = resolveUploadType(mime, String(fileName || ''));
+    if (!resolvedType) {
+      res.status(400).json({
+        error: 'Unsupported file format. Allowed: PNG, JPG, WebP, GIF, MP4, WebM, MOV, M4V, OGV, MKV.',
+      });
+      return;
+    }
+    const buffer = Buffer.from(base64Body, 'base64');
+    if (buffer.length === 0) {
+      res.status(400).json({ error: 'Empty file payload.' });
+      return;
+    }
+    const maxBytes = resolvedType.mediaType === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+    if (buffer.length > maxBytes) {
+      res.status(413).json({
+        error:
+          resolvedType.mediaType === 'video'
+            ? 'Video size must be 50 MB or less.'
+            : 'Image size must be 10 MB or less.',
+      });
+      return;
+    }
+
+    const safeName = `${crypto.randomUUID()}.${resolvedType.ext}`;
+    const resolved = path.resolve(UPLOADS_DIR, safeName);
+    if (!resolved.startsWith(UPLOADS_DIR + path.sep)) {
+      res.status(400).json({ error: 'Invalid target file path.' });
+      return;
+    }
+    fs.writeFileSync(resolved, buffer);
+
+    const db = getDb();
+    const asset: MediaAsset = {
+      id: makeId('med'),
+      ownerId: req.session!.userId,
+      fileName: String(fileName || safeName).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120),
+      fileUrl: `/uploads/${safeName}`,
+      mediaType: resolvedType.mediaType,
+      sizeBytes: buffer.length,
+      storageProvider: 'local_disk',
+      createdAt: new Date().toISOString(),
+    };
+    db.mediaAssets.unshift(asset);
+    saveDb(db);
+    res.status(201).json({ asset });
+  });
+
+  // =========================================================================
+  // ADVERTISER DASHBOARD API
+  // =========================================================================
+  app.get('/api/advertiser/overview', requireAuth, (req: AuthedRequest, res) => {
+    const db = getDb();
+    const uid = req.session!.userId;
+    const campaigns = db.campaigns.filter((c) => c.advertiserId === uid);
+    const payments = db.payments.filter((p) => p.advertiserId === uid);
+    const invoices = db.invoices.filter((i) => i.advertiserId === uid);
+    const mediaAssets = db.mediaAssets.filter((m) => m.ownerId === uid);
+    const campIds = new Set(campaigns.map((c) => c.id));
+    const events = db.trackingEvents.filter((t) => campIds.has(t.campaignId)).slice(0, 100);
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayMs = new Date(`${todayStr}T00:00:00`).getTime();
+    const calcDaysLeft = (endDate?: string | null): number | null => {
+      if (!endDate) return null;
+      const endMs = new Date(`${endDate.slice(0, 10)}T00:00:00`).getTime();
+      if (Number.isNaN(endMs)) return null;
+      return Math.max(0, Math.ceil((endMs - todayMs) / 86_400_000));
+    };
+
+    const slots = db.mainBannerSlots.map((s) => {
+      const assigned = s.campaignId ? db.campaigns.find((c) => c.id === s.campaignId && isCampaignEligible(c)) : undefined;
+      return {
+        slotNumber: s.slotNumber,
+        occupied: Boolean(assigned),
+        ownedByMe: Boolean(assigned && campIds.has(assigned.id)),
+        startDate: assigned?.startDate ?? null,
+        endDate: assigned?.endDate ?? null,
+        daysLeft: assigned ? calcDaysLeft(assigned.endDate) : null,
+      };
+    });
+
+    const activeVideos = db.campaigns
+      .filter((c) => c.format === 'video_ad' && isCampaignEligible(c))
+      .sort((a, b) => a.endDate.localeCompare(b.endDate));
+    const videoSchedule = {
+      activeCount: activeVideos.length,
+      earliestEndDate: activeVideos[0]?.endDate ?? null,
+      latestEndDate: activeVideos[activeVideos.length - 1]?.endDate ?? null,
+      earliestDaysLeft: activeVideos[0] ? calcDaysLeft(activeVideos[0].endDate) : null,
+    };
+
+    res.json({
+      campaigns,
+      payments,
+      invoices,
+      mediaAssets,
+      events,
+      slots,
+      videoSchedule,
+      pricing: db.pricing,
+      upiConfig: db.upiConfig,
+      integrations: getAdwafaIntegrationStatus(),
+    });
+  });
+
+  app.post('/api/advertiser/campaigns', requireAuth, (req: AuthedRequest, res) => {
+    const db = getDb();
+    const user = db.users.find((u) => u.id === req.session!.userId);
+    if (!user) {
+      res.status(404).json({ error: 'User account not found.' });
+      return;
+    }
+
+    const b = req.body ?? {};
+    const validFormats: AdFormat[] = [
+      'main_banner',
+      'small_banner',
+      'native_ad',
+      'sticky_ad',
+      'interstitial_ad',
+      'sponsored_reminder',
+      'video_ad',
+    ];
+    const format: AdFormat = validFormats.includes(b.format) ? b.format : 'main_banner';
+    const pricingModel: PricingModel =
+      format === 'video_ad'
+        ? b.pricingModel === 'monthly' ? 'monthly' : 'cpv'
+        : b.pricingModel === 'monthly' ? 'monthly' : 'cpc';
+
+    const title = String(b.title ?? '').trim().slice(0, 120);
+    const description = String(b.description ?? '').trim().slice(0, 300);
+    const targetWebsiteUrl = String(b.targetWebsiteUrl ?? '').trim().slice(0, 500);
+    const mediaUrl = String(b.mediaUrl ?? '').trim();
+    const thumbnailUrl = b.thumbnailUrl ? String(b.thumbnailUrl).trim() : '';
+
+    if (!title || !isValidHttpUrl(targetWebsiteUrl)) {
+      res.status(400).json({ error: 'Campaign headline and valid destination URL (http:// or https://) are required.' });
+      return;
+    }
+    if (!isSafeMediaUrl(mediaUrl)) {
+      res.status(400).json({ error: 'Please upload an image/video or provide a valid http(s) media URL.' });
+      return;
+    }
+
+    const isVideoMedia = b.mediaType === 'video' || VIDEO_EXT_PATTERN.test(mediaUrl);
+    const pricingTier = db.pricing[format];
+    const monthlyPackagePrice =
+      format === 'main_banner' && isVideoMedia
+        ? (db.pricing.main_banner.videoMonthlyPrice ?? 1800)
+        : pricingTier.monthlyPrice;
+    const unitRate =
+      pricingModel === 'monthly'
+        ? 0
+        : format === 'video_ad'
+          ? db.pricing.video_ad.cpvPrice
+          : format === 'main_banner' && isVideoMedia
+            ? (db.pricing.main_banner.videoCpcPrice ?? db.pricing.main_banner.cpcPrice)
+            : db.pricing[format].cpcPrice;
+
+    const requestedBudget = Number(b.budget || 0);
+    const requiredAmount = pricingModel === 'monthly' ? monthlyPackagePrice : Math.max(500, requestedBudget);
+
+    let slotNumber: number | null = null;
+    if (format === 'main_banner') {
+      const sn = Number(b.slotNumber);
+      if (sn >= 1 && sn <= 6) slotNumber = Math.floor(sn);
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const nextMonth = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+
+    const camp: Campaign = {
+      id: makeId('cmp'),
+      advertiserId: user.id,
+      advertiserName: user.fullName,
+      advertiserEmail: user.email,
+      companyName: user.companyName || user.fullName,
+      title,
+      description,
+      ctaLabel: String(b.ctaLabel || 'Visit Website').trim().slice(0, 40),
+      targetWebsiteUrl,
+      format,
+      pricingModel,
+      slotNumber,
+      mediaUrl,
+      thumbnailUrl: thumbnailUrl && isSafeMediaUrl(thumbnailUrl) ? thumbnailUrl : undefined,
+      mediaType:
+        b.mediaType === 'video' || VIDEO_EXT_PATTERN.test(mediaUrl)
+          ? 'video'
+          : 'image',
+      frequencyCapPerSession: Math.min(20, Math.max(1, Number(b.frequencyCapPerSession || 10))),
+      cooldownSeconds: Math.max(60, Number(b.cooldownMinutes || 2) * 60),
+      unitRate,
+      monthlyPackagePrice,
+      budget: requiredAmount,
+      amountSpent: 0,
+      remainingBalance: 0, // funded only after verified payment!
+      impressions: 0,
+      clicks: 0,
+      videoViews: 0,
+      blockedClicks: 0,
+      blockedImpressions: 0,
+      startDate: String(b.startDate || today),
+      endDate: String(b.endDate || nextMonth),
+      status: 'pending_payment',
+      paymentStatus: 'unpaid',
+      adminNote: '',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    db.campaigns.unshift(camp);
+    logActivity(user.email, 'advertiser', 'CREATE_CAMPAIGN', `Created ${format} campaign "${camp.title}" (₹${requiredAmount})`);
+    saveDb(db);
+    res.status(201).json({ campaign: camp, requiredAmountInr: requiredAmount });
+  });
+
+  app.patch('/api/advertiser/campaigns/:id', requireAuth, (req: AuthedRequest, res) => {
+    const db = getDb();
+    const camp = db.campaigns.find((c) => c.id === req.params.id && c.advertiserId === req.session!.userId);
+    if (!camp) {
+      res.status(404).json({ error: 'Campaign not found.' });
+      return;
+    }
+    const { status } = req.body ?? {};
+    if (status === 'paused' && camp.status === 'active') {
+      camp.status = 'paused';
+    } else if (status === 'active' && camp.status === 'paused' && camp.paymentStatus === 'paid') {
+      camp.status = 'active';
+    }
+    camp.updatedAt = new Date().toISOString();
+    saveDb(db);
+    res.json({ campaign: camp });
+  });
+
+  // Razorpay Order Creation
+  app.post('/api/advertiser/payments/razorpay/order', requireAuth, async (req: AuthedRequest, res) => {
+    const db = getDb();
+    const { campaignId, amountInr } = req.body ?? {};
+    const user = db.users.find((u) => u.id === req.session!.userId);
+    const camp = campaignId ? db.campaigns.find((c) => c.id === campaignId && c.advertiserId === req.session!.userId) : null;
+    if (!user || (campaignId && !camp)) {
+      res.status(404).json({ error: 'Campaign or account not found.' });
+      return;
+    }
+    const amt = Number(amountInr || camp?.budget || 0);
+    if (!amt || amt < 100) {
+      res.status(400).json({ error: 'Minimum payment amount is ₹100.' });
+      return;
+    }
+
+    const orderRes = await createRazorpayOrder({
+      amountInr: amt,
+      receipt: `adw_${camp?.id ?? user.id}_${Date.now()}`,
+      notes: { advertiserEmail: user.email, campaignId: camp?.id ?? '' },
+    });
+
+    if (!orderRes.ok) {
+      res.status(503).json({ error: orderRes.error, razorpayConfigured: false });
+      return;
+    }
+
+    const payment: PaymentRecord = {
+      id: makeId('pay'),
+      campaignId: camp?.id ?? null,
+      advertiserId: user.id,
+      advertiserEmail: user.email,
+      companyName: user.companyName || user.fullName,
+      description: camp ? `${camp.title} (${camp.format.replace(/_/g, ' ')})` : 'ADWAFA Ad Wallet Deposit',
+      amountInr: amt,
+      provider: 'razorpay',
+      razorpayOrderId: orderRes.orderId,
+      referenceNumber: orderRes.orderId,
+      status: 'created',
+      createdAt: new Date().toISOString(),
+    };
+    db.payments.unshift(payment);
+    saveDb(db);
+
+    res.json({
+      paymentId: payment.id,
+      orderId: orderRes.orderId,
+      keyId: orderRes.keyId,
+      amountPaise: orderRes.amountPaise,
+      currency: 'INR',
+      prefill: { name: user.fullName, email: user.email, contact: user.phone },
+    });
+  });
+
+  // Razorpay Server-Side Signature Verification
+  app.post('/api/advertiser/payments/razorpay/verify', requireAuth, (req: AuthedRequest, res) => {
+    const { paymentId, razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body ?? {};
+    if (!paymentId || !razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      res.status(400).json({ error: 'Missing Razorpay verification parameters.' });
+      return;
+    }
+    const db = getDb();
+    const payment = db.payments.find(
+      (p) => p.id === paymentId && p.advertiserId === req.session!.userId && p.razorpayOrderId === razorpay_order_id
+    );
+    if (!payment) {
+      res.status(404).json({ error: 'Payment record not found.' });
+      return;
+    }
+    const valid = verifyRazorpaySignature({
+      orderId: String(razorpay_order_id),
+      paymentId: String(razorpay_payment_id),
+      signature: String(razorpay_signature),
+    });
+    if (!valid) {
+      payment.status = 'failed';
+      saveDb(db);
+      res.status(400).json({ error: 'Razorpay signature verification failed.' });
+      return;
+    }
+    payment.status = 'paid';
+    payment.razorpayPaymentId = String(razorpay_payment_id);
+    payment.referenceNumber = String(razorpay_payment_id);
+    payment.verifiedAt = new Date().toISOString();
+
+    activateCampaignAfterPayment(db, payment.campaignId, payment.amountInr);
+    const invoice = generateInvoiceForPayment(db, payment);
+    logActivity(payment.advertiserEmail, 'advertiser', 'RAZORPAY_VERIFIED', `Verified ₹${payment.amountInr} (${payment.razorpayPaymentId})`);
+    saveDb(db);
+    res.json({ payment, invoice });
+  });
+
+  // Manual UPI / Bank Payment Reference Submission (Direct UPI QR + UTR verification)
+  app.post('/api/advertiser/payments/manual', requireAuth, (req: AuthedRequest, res) => {
+    const { campaignId, amountInr, referenceNumber, screenshotUrl } = req.body ?? {};
+    const cleanRef = String(referenceNumber || '').trim().slice(0, 120);
+    if (cleanRef.length < 6) {
+      res.status(400).json({ error: 'Valid UPI UTR / Bank transaction reference (min 6 characters) is required.' });
+      return;
+    }
+    const db = getDb();
+    const user = db.users.find((u) => u.id === req.session!.userId);
+    const camp = campaignId ? db.campaigns.find((c) => c.id === campaignId && c.advertiserId === req.session!.userId) : null;
+    if (!user || (campaignId && !camp)) {
+      res.status(404).json({ error: 'Campaign or user not found.' });
+      return;
+    }
+    const amt = Number(amountInr || camp?.budget || 0);
+    if (!Number.isFinite(amt) || amt < 1 || amt > 500000) {
+      res.status(400).json({ error: 'Payment amount must be between ₹1 and ₹5,00,000.' });
+      return;
+    }
+    const dup = db.payments.find(
+      (p) => p.status !== 'failed' && p.referenceNumber.toLowerCase() === cleanRef.toLowerCase()
+    );
+    if (dup) {
+      res.status(409).json({ error: 'This UTR / Transaction Reference ID has already been submitted.' });
+      return;
+    }
+    let safeScreenshot: string | undefined;
+    if (typeof screenshotUrl === 'string' && screenshotUrl.trim()) {
+      if (!isSafeMediaUrl(screenshotUrl)) {
+        res.status(400).json({ error: 'Payment screenshot must be a valid uploaded image or https URL.' });
+        return;
+      }
+      safeScreenshot = screenshotUrl.trim().slice(0, 1000);
+    }
+
+    const payment: PaymentRecord = {
+      id: makeId('pay'),
+      campaignId: camp?.id ?? null,
+      advertiserId: user.id,
+      advertiserEmail: user.email,
+      companyName: user.companyName || user.fullName,
+      payerName: user.fullName,
+      payerPhone: user.phone,
+      description: camp ? `${camp.title} (${camp.format.replace(/_/g, ' ')})` : 'ADWAFA Ad Deposit',
+      amountInr: Math.round(amt * 100) / 100,
+      provider: 'manual_upi_bank',
+      upiIdUsed: db.upiConfig.upiId || undefined,
+      screenshotUrl: safeScreenshot,
+      referenceNumber: cleanRef,
+      status: 'pending_verification',
+      createdAt: new Date().toISOString(),
+    };
+    db.payments.unshift(payment);
+    if (camp) {
+      camp.paymentStatus = 'pending_verification';
+      camp.status = 'pending_review';
+      camp.updatedAt = new Date().toISOString();
+    }
+    const invoice = generateInvoiceForPayment(db, payment);
+    logActivity(user.email, 'advertiser', 'MANUAL_PAYMENT_SUBMITTED', `Submitted ₹${payment.amountInr} ref ${payment.referenceNumber}`);
+    saveDb(db);
+    res.status(201).json({
+      payment,
+      invoice,
+      message: 'UPI payment reference submitted for Owner verification. Your ad will go live once verified and approved.',
+    });
+  });
+
+  // =========================================================================
+  // OWNER-ONLY ADMIN PORTAL API
+  // =========================================================================
+  app.get('/api/admin/overview', requireAuth, requireAdmin, async (_req, res) => {
+    const db = getDb();
+    const now = new Date();
+    const thisMonth = now.toISOString().slice(0, 7);
+
+    let serviceRequests = db.serviceRequests;
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      try {
+        const { data: srRows, error: srErr } = await sb.client
+          .from('service_requests')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (!srErr && Array.isArray(srRows)) {
+          serviceRequests = srRows.map((row) => mapServiceRequestRow(row as Record<string, unknown>));
+        }
+      } catch {
+        // Keep local mirror available if Supabase read is temporarily unavailable.
+      }
+    }
+
+    const paidPayments = db.payments.filter((p) => p.status === 'paid');
+    const totalRevenueInr = paidPayments.reduce((s, p) => s + p.amountInr, 0);
+    const monthlyIncomeInr = paidPayments
+      .filter((p) => (p.verifiedAt || p.createdAt).startsWith(thisMonth))
+      .reduce((s, p) => s + p.amountInr, 0);
+
+    const totalImpressions = db.campaigns.reduce((s, c) => s + c.impressions, 0);
+    const totalClicks = db.campaigns.reduce((s, c) => s + c.clicks, 0);
+    const totalVideoViews = db.campaigns.reduce((s, c) => s + c.videoViews, 0);
+    const totalBlockedClicks = db.campaigns.reduce((s, c) => s + c.blockedClicks, 0);
+
+    res.json({
+      metrics: {
+        totalRevenueInr,
+        monthlyIncomeInr,
+        pendingPaymentsCount: db.payments.filter((p) => p.status === 'pending_verification').length,
+        totalAdvertisers: db.users.filter((u) => u.role === 'advertiser').length,
+        totalCampaigns: db.campaigns.length,
+        activeCampaigns: db.campaigns.filter((c) => c.status === 'active').length,
+        pendingReviewCount: db.campaigns.filter((c) => c.status === 'pending_review').length,
+        totalImpressions,
+        totalClicks,
+        totalVideoViews,
+        totalBlockedClicks,
+        newInquiriesCount: db.inquiries.filter((i) => i.status === 'new').length,
+        newServiceRequestsCount: serviceRequests.filter((s) => s.status === 'new').length,
+      },
+      advertisers: db.users.filter((u) => u.role === 'advertiser').map(sanitizeUser),
+      campaigns: db.campaigns,
+      mainBannerSlots: db.mainBannerSlots,
+      payments: db.payments,
+      invoices: db.invoices,
+      inquiries: db.inquiries,
+      serviceRequests,
+      mediaAssets: db.mediaAssets,
+      ownerVideoAds: db.ownerVideoAds,
+      trackingEvents: db.trackingEvents.slice(0, 200),
+      pricing: db.pricing,
+      content: db.siteContent,
+      upiConfig: db.upiConfig,
+      activityLogs: db.activityLogs.slice(0, 100),
+      integrations: getAdwafaIntegrationStatus(),
+    });
+  });
+
+  app.patch('/api/admin/campaigns/:id', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const db = getDb();
+    const camp = db.campaigns.find((c) => c.id === req.params.id);
+    if (!camp) {
+      res.status(404).json({ error: 'Campaign not found.' });
+      return;
+    }
+    const b = req.body ?? {};
+    if (b.status && ['pending_payment', 'pending_review', 'active', 'paused', 'rejected', 'budget_exhausted', 'completed'].includes(b.status)) {
+      if (b.status === 'active' && camp.paymentStatus !== 'paid') {
+        res.status(402).json({
+          error: 'Payment required before activation. Verify this advertiser\'s payment in Payments & UPI QR first.',
+        });
+        return;
+      }
+      camp.status = b.status as CampaignStatus;
+      if (camp.status === 'active' && camp.pricingModel !== 'monthly' && camp.remainingBalance <= 0 && camp.amountSpent === 0) {
+        camp.remainingBalance = camp.budget;
+      }
+      // If approved main_banner with slotNumber, assign to that slot if empty or requested
+      if (camp.status === 'active' && camp.format === 'main_banner' && camp.slotNumber) {
+        const slot = db.mainBannerSlots.find((s) => s.slotNumber === camp.slotNumber);
+        if (slot && (!slot.campaignId || b.assignSlot)) {
+          slot.campaignId = camp.id;
+        }
+      }
+    }
+    if (b.slotNumber !== undefined) {
+      const sn = b.slotNumber === null ? null : Number(b.slotNumber);
+      camp.slotNumber = sn && sn >= 1 && sn <= 6 ? Math.floor(sn) : null;
+    }
+    if (b.mediaUrl && isSafeMediaUrl(String(b.mediaUrl))) {
+      camp.mediaUrl = String(b.mediaUrl).trim();
+    }
+    if (b.adminNote !== undefined) camp.adminNote = String(b.adminNote).slice(0, 500);
+    if (typeof b.addBudgetInr === 'number' && b.addBudgetInr > 0) {
+      camp.budget = Number((camp.budget + b.addBudgetInr).toFixed(2));
+      camp.remainingBalance = Number((camp.remainingBalance + b.addBudgetInr).toFixed(2));
+      if (camp.status === 'budget_exhausted' && camp.remainingBalance >= camp.unitRate) {
+        camp.status = 'active';
+      }
+    }
+    camp.updatedAt = new Date().toISOString();
+    logActivity(req.session!.email, 'admin', 'UPDATE_CAMPAIGN', `Campaign "${camp.title}" -> status: ${camp.status}`);
+    saveDb(db);
+    res.json({ campaign: camp });
+  });
+
+  app.delete('/api/admin/campaigns/:id', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const db = getDb();
+    const target = db.campaigns.find((c) => c.id === req.params.id);
+    db.campaigns = db.campaigns.filter((c) => c.id !== req.params.id);
+    for (const slot of db.mainBannerSlots) {
+      if (slot.campaignId === req.params.id) slot.campaignId = null;
+    }
+    if (target) {
+      logActivity(req.session!.email, 'admin', 'DELETE_CAMPAIGN', `Deleted campaign "${target.title}"`);
+    }
+    saveDb(db);
+    res.json({ ok: true });
+  });
+
+  app.put('/api/admin/slots/:slotNumber', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const sn = Number(req.params.slotNumber);
+    const db = getDb();
+    const slot = db.mainBannerSlots.find((s) => s.slotNumber === sn);
+    if (!slot) {
+      res.status(404).json({ error: 'Slot must be between 1 and 6.' });
+      return;
+    }
+    const b = req.body ?? {};
+    if (b.campaignId === null || b.campaignId === '') {
+      slot.campaignId = null;
+    } else if (typeof b.campaignId === 'string') {
+      const camp = db.campaigns.find((c) => c.id === b.campaignId);
+      if (!camp) {
+        res.status(404).json({ error: 'Assigned campaign not found.' });
+        return;
+      }
+      if (camp.paymentStatus !== 'paid') {
+        res.status(402).json({
+          error: 'Cannot place an unpaid ad on a homepage banner slot. Verify payment first.',
+        });
+        return;
+      }
+      slot.campaignId = camp.id;
+      camp.slotNumber = sn;
+    }
+    if (b.fallbackTag !== undefined) slot.fallbackTag = String(b.fallbackTag).trim().slice(0, 100);
+    if (b.fallbackHeading !== undefined) slot.fallbackHeading = String(b.fallbackHeading).trim().slice(0, 140);
+    if (b.fallbackDescription !== undefined) slot.fallbackDescription = String(b.fallbackDescription).trim().slice(0, 320);
+    if (b.fallbackCtaLabel !== undefined) slot.fallbackCtaLabel = String(b.fallbackCtaLabel).trim().slice(0, 50);
+    if (b.fallbackCtaPath !== undefined) {
+      const candidateLink = String(b.fallbackCtaPath).trim();
+      if (!isSafeCtaLink(candidateLink)) {
+        res.status(400).json({
+          error: 'Banner website link must be an internal path (e.g. /banner-ads) or a valid https:// / http:// URL.',
+        });
+        return;
+      }
+      slot.fallbackCtaPath = (candidateLink || '/banner-ads').slice(0, 500);
+    }
+    if (b.fallbackImageUrl !== undefined) {
+      const candidateMedia = String(b.fallbackImageUrl).trim();
+      if (candidateMedia && !isSafeMediaUrl(candidateMedia)) {
+        res.status(400).json({
+          error: 'Banner image/video URL must be an uploaded file (/uploads/...), site asset (/assets/...), or valid http(s) URL.',
+        });
+        return;
+      }
+      if (candidateMedia) {
+        slot.fallbackImageUrl = candidateMedia.slice(0, 1000);
+      }
+    }
+    if (b.fallbackMediaType === 'video' || b.fallbackMediaType === 'image') {
+      slot.fallbackMediaType = b.fallbackMediaType;
+    } else if (slot.fallbackImageUrl && VIDEO_EXT_PATTERN.test(slot.fallbackImageUrl)) {
+      slot.fallbackMediaType = 'video';
+    }
+    logActivity(req.session!.email, 'admin', 'UPDATE_BANNER_SLOT', `Updated main banner slot #${sn}`);
+    saveDb(db);
+    res.json({ slot });
+  });
+
+  app.delete('/api/admin/slots/:slotNumber/clear', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const sn = Number(req.params.slotNumber);
+    const db = getDb();
+    const idx = db.mainBannerSlots.findIndex((s) => s.slotNumber === sn);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Slot must be between 1 and 6.' });
+      return;
+    }
+    const defaults = createInitialSlots();
+    const def = defaults.find((s) => s.slotNumber === sn);
+    if (def) {
+      db.mainBannerSlots[idx] = { ...def };
+    } else {
+      db.mainBannerSlots[idx].campaignId = null;
+    }
+    logActivity(req.session!.email, 'admin', 'RESET_BANNER_SLOT', `Reset main banner slot #${sn} to default`);
+    saveDb(db);
+    res.json({ slot: db.mainBannerSlots[idx] });
+  });
+
+  // Owner Fallback Video Ads (shown when no paid video ad is live)
+  app.post('/api/admin/owner-video-ads', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const b = req.body ?? {};
+    const title = String(b.title ?? '').trim().slice(0, 120);
+    const mediaUrl = String(b.mediaUrl ?? '').trim();
+    const targetWebsiteUrl = String(b.targetWebsiteUrl ?? '').trim();
+    if (!title) {
+      res.status(400).json({ error: 'Video ad title is required.' });
+      return;
+    }
+    if (!isSafeMediaUrl(mediaUrl)) {
+      res.status(400).json({ error: 'Upload a video/image or provide a valid http(s) media URL.' });
+      return;
+    }
+    if (targetWebsiteUrl && !isSafeCtaLink(targetWebsiteUrl)) {
+      res.status(400).json({ error: 'Target website URL must be an internal path (e.g. /contact) or valid http(s) URL.' });
+      return;
+    }
+    const item: OwnerVideoAd = {
+      id: makeId('ovd'),
+      title,
+      description: String(b.description ?? '').trim().slice(0, 300),
+      ctaLabel: String(b.ctaLabel ?? 'Visit Website').trim().slice(0, 50) || 'Visit Website',
+      targetWebsiteUrl: (targetWebsiteUrl || '/contact').slice(0, 500),
+      mediaUrl: mediaUrl.slice(0, 1000),
+      mediaType:
+        b.mediaType === 'image'
+          ? 'image'
+          : b.mediaType === 'video' || VIDEO_EXT_PATTERN.test(mediaUrl)
+            ? 'video'
+            : 'image',
+      enabled: b.enabled !== false,
+      createdAt: new Date().toISOString(),
+    };
+    const db = getDb();
+    db.ownerVideoAds.unshift(item);
+    logActivity(req.session!.email, 'admin', 'CREATE_OWNER_VIDEO_AD', `Added owner video ad "${item.title}"`);
+    saveDb(db);
+    res.status(201).json({ ownerVideoAd: item });
+  });
+
+  app.patch('/api/admin/owner-video-ads/:id', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const db = getDb();
+    const item = db.ownerVideoAds.find((v) => v.id === req.params.id);
+    if (!item) {
+      res.status(404).json({ error: 'Owner video ad not found.' });
+      return;
+    }
+    const b = req.body ?? {};
+    if (typeof b.title === 'string' && b.title.trim()) item.title = b.title.trim().slice(0, 120);
+    if (typeof b.description === 'string') item.description = b.description.trim().slice(0, 300);
+    if (typeof b.ctaLabel === 'string') item.ctaLabel = b.ctaLabel.trim().slice(0, 50) || 'Visit Website';
+    if (typeof b.targetWebsiteUrl === 'string') {
+      if (!isSafeCtaLink(b.targetWebsiteUrl)) {
+        res.status(400).json({ error: 'Website URL must be an internal path or valid http(s) URL.' });
+        return;
+      }
+      item.targetWebsiteUrl = (b.targetWebsiteUrl.trim() || '/contact').slice(0, 500);
+    }
+    if (typeof b.mediaUrl === 'string' && b.mediaUrl.trim()) {
+      if (!isSafeMediaUrl(b.mediaUrl)) {
+        res.status(400).json({ error: 'Media URL must be an uploaded file or valid http(s) URL.' });
+        return;
+      }
+      item.mediaUrl = b.mediaUrl.trim().slice(0, 1000);
+    }
+    if (b.mediaType === 'video' || b.mediaType === 'image') item.mediaType = b.mediaType;
+    if (typeof b.enabled === 'boolean') item.enabled = b.enabled;
+    saveDb(db);
+    res.json({ ownerVideoAd: item });
+  });
+
+  app.delete('/api/admin/owner-video-ads/:id', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const db = getDb();
+    const target = db.ownerVideoAds.find((v) => v.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'Owner video ad not found.' });
+      return;
+    }
+    db.ownerVideoAds = db.ownerVideoAds.filter((v) => v.id !== req.params.id);
+    logActivity(req.session!.email, 'admin', 'DELETE_OWNER_VIDEO_AD', `Deleted owner video ad "${target.title}"`);
+    saveDb(db);
+    res.json({ ok: true });
+  });
+
+  // Delete Media Asset from Library (+ local disk file if unreferenced)
+  app.delete('/api/admin/media/:id', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const db = getDb();
+    const asset = db.mediaAssets.find((m) => m.id === req.params.id);
+    if (!asset) {
+      res.status(404).json({ error: 'Media asset not found.' });
+      return;
+    }
+    const url = asset.fileUrl;
+    const stillUsed =
+      db.campaigns.some((c) => c.mediaUrl === url || c.thumbnailUrl === url) ||
+      db.mainBannerSlots.some((s) => s.fallbackImageUrl === url) ||
+      db.ownerVideoAds.some((v) => v.mediaUrl === url) ||
+      db.siteContent.logoUrl === url ||
+      db.upiConfig.customQrUrl === url;
+
+    db.mediaAssets = db.mediaAssets.filter((m) => m.id !== req.params.id);
+    let fileDeleted = false;
+    if (!stillUsed && url.startsWith('/uploads/')) {
+      const fileName = path.basename(url);
+      const resolved = path.resolve(UPLOADS_DIR, fileName);
+      if (resolved.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(resolved)) {
+        try {
+          fs.unlinkSync(resolved);
+          fileDeleted = true;
+        } catch {
+          // Leave metadata deleted even if unlink failed
+        }
+      }
+    }
+    logActivity(req.session!.email, 'admin', 'DELETE_MEDIA_ASSET', `Deleted media "${asset.fileName}"`);
+    saveDb(db);
+    res.json({ ok: true, fileDeleted, keptFileBecauseReferenced: stillUsed });
+  });
+
+  app.put('/api/admin/pricing', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const db = getDb();
+    const b = req.body ?? {};
+    if (b.main_banner) {
+      db.pricing.main_banner.monthlyPrice = Math.max(0, Number(b.main_banner.monthlyPrice ?? db.pricing.main_banner.monthlyPrice));
+      db.pricing.main_banner.cpcPrice = Math.max(0, Number(b.main_banner.cpcPrice ?? db.pricing.main_banner.cpcPrice));
+      db.pricing.main_banner.videoMonthlyPrice = Math.max(
+        0,
+        Number(b.main_banner.videoMonthlyPrice ?? db.pricing.main_banner.videoMonthlyPrice ?? 1800)
+      );
+      db.pricing.main_banner.videoCpcPrice = Math.max(
+        0,
+        Number(b.main_banner.videoCpcPrice ?? db.pricing.main_banner.videoCpcPrice ?? 5)
+      );
+    }
+    if (b.small_banner) {
+      db.pricing.small_banner.monthlyPrice = Math.max(0, Number(b.small_banner.monthlyPrice ?? db.pricing.small_banner.monthlyPrice));
+      db.pricing.small_banner.cpcPrice = Math.max(0, Number(b.small_banner.cpcPrice ?? db.pricing.small_banner.cpcPrice));
+    }
+    if (b.native_ad) {
+      db.pricing.native_ad.monthlyPrice = Math.max(0, Number(b.native_ad.monthlyPrice ?? db.pricing.native_ad.monthlyPrice));
+      db.pricing.native_ad.cpcPrice = Math.max(0, Number(b.native_ad.cpcPrice ?? db.pricing.native_ad.cpcPrice));
+    }
+    if (b.sticky_ad) {
+      db.pricing.sticky_ad.monthlyPrice = Math.max(0, Number(b.sticky_ad.monthlyPrice ?? db.pricing.sticky_ad.monthlyPrice));
+      db.pricing.sticky_ad.cpcPrice = Math.max(0, Number(b.sticky_ad.cpcPrice ?? db.pricing.sticky_ad.cpcPrice));
+    }
+    if (b.interstitial_ad) {
+      db.pricing.interstitial_ad.monthlyPrice = Math.max(0, Number(b.interstitial_ad.monthlyPrice ?? db.pricing.interstitial_ad.monthlyPrice));
+      db.pricing.interstitial_ad.cpcPrice = Math.max(0, Number(b.interstitial_ad.cpcPrice ?? db.pricing.interstitial_ad.cpcPrice));
+    }
+    if (b.sponsored_reminder) {
+      db.pricing.sponsored_reminder.monthlyPrice = Math.max(0, Number(b.sponsored_reminder.monthlyPrice ?? db.pricing.sponsored_reminder.monthlyPrice));
+      db.pricing.sponsored_reminder.cpcPrice = Math.max(0, Number(b.sponsored_reminder.cpcPrice ?? db.pricing.sponsored_reminder.cpcPrice));
+    }
+    if (b.video_ad) {
+      db.pricing.video_ad.monthlyPrice = Math.max(0, Number(b.video_ad.monthlyPrice ?? db.pricing.video_ad.monthlyPrice));
+      db.pricing.video_ad.cpvPrice = Math.max(0, Number(b.video_ad.cpvPrice ?? db.pricing.video_ad.cpvPrice));
+    }
+    if (b.ai_video_creation) {
+      db.pricing.ai_video_creation.startingPrice = Math.max(0, Number(b.ai_video_creation.startingPrice ?? db.pricing.ai_video_creation.startingPrice));
+    }
+    if (b.social_media_ads) {
+      db.pricing.social_media_ads.startingPrice = Math.max(0, Number(b.social_media_ads.startingPrice ?? db.pricing.social_media_ads.startingPrice));
+    }
+    logActivity(req.session!.email, 'admin', 'UPDATE_PRICING', 'Updated platform INR pricing table.');
+    saveDb(db);
+    res.json({ pricing: db.pricing });
+  });
+
+  app.put('/api/admin/content', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const db = getDb();
+    const stringKeys: Array<keyof typeof db.siteContent> = [
+      'brandName',
+      'tagline',
+      'logoAlt',
+      'heroTitle',
+      'heroSubtitle',
+      'aboutHeading',
+      'aboutBody',
+      'missionText',
+      'visionText',
+      'aiVideoHeading',
+      'aiVideoBody',
+      'socialAdsHeading',
+      'socialAdsBody',
+      'contactEmail',
+      'contactPhone',
+      'whatsappNumber',
+      'businessAddress',
+      'footerCopyright',
+    ];
+    for (const k of stringKeys) {
+      if (typeof req.body?.[k] === 'string') {
+        (db.siteContent as unknown as Record<string, unknown>)[k] = req.body[k].slice(0, 2000);
+      }
+    }
+    if (typeof req.body?.logoUrl === 'string') {
+      const candidate = req.body.logoUrl.trim();
+      if (!candidate) {
+        db.siteContent.logoUrl = '/assets/aistudio/adwafa-logo-transparent.png';
+      } else if (!isSafeMediaUrl(candidate)) {
+        res.status(400).json({ error: 'Logo URL must be an uploaded image (/uploads/...), site asset (/assets/...), or valid http(s) URL.' });
+        return;
+      } else {
+        db.siteContent.logoUrl = candidate.slice(0, 1000);
+      }
+    }
+    if (typeof req.body?.logoDarkBadge === 'boolean') {
+      db.siteContent.logoDarkBadge = req.body.logoDarkBadge;
+    }
+    if (typeof req.body?.logoHeightPx === 'number' && Number.isFinite(req.body.logoHeightPx)) {
+      db.siteContent.logoHeightPx = Math.max(24, Math.min(64, Math.round(req.body.logoHeightPx)));
+    }
+    logActivity(req.session!.email, 'admin', 'UPDATE_CMS_CONTENT', 'Updated public website CMS & brand logo settings.');
+    saveDb(db);
+    res.json({ content: db.siteContent });
+  });
+
+  app.put('/api/admin/upi-config', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const db = getDb();
+    const b = req.body ?? {};
+    if (typeof b.enabled === 'boolean') {
+      db.upiConfig.enabled = b.enabled;
+    }
+    if (typeof b.upiId === 'string') {
+      const upi = b.upiId.trim();
+      if (upi && !/^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,64}$/.test(upi)) {
+        res.status(400).json({ error: 'Enter a valid UPI ID (for example: 9876543210@ybl or name@okaxis).' });
+        return;
+      }
+      db.upiConfig.upiId = upi;
+    }
+    if (typeof b.mobileNumber === 'string') {
+      db.upiConfig.mobileNumber = b.mobileNumber.trim().slice(0, 20);
+    }
+    if (typeof b.payeeName === 'string') {
+      db.upiConfig.payeeName = (b.payeeName.trim() || 'ADWAFA').slice(0, 80);
+    }
+    if (typeof b.customQrUrl === 'string') {
+      const qr = b.customQrUrl.trim();
+      if (qr && !isSafeMediaUrl(qr)) {
+        res.status(400).json({ error: 'Custom QR URL must be an uploaded image (/uploads/...) or valid http(s) URL.' });
+        return;
+      }
+      db.upiConfig.customQrUrl = qr.slice(0, 1000);
+    }
+    if (typeof b.preferCustomQr === 'boolean') {
+      db.upiConfig.preferCustomQr = b.preferCustomQr;
+    }
+    if (typeof b.instructions === 'string') {
+      db.upiConfig.instructions = b.instructions.trim().slice(0, 600);
+    }
+    logActivity(
+      req.session!.email,
+      'admin',
+      'UPDATE_UPI_CONFIG',
+      `Updated UPI payment config (${db.upiConfig.upiId || 'cleared'})`
+    );
+    saveDb(db);
+    res.json({ upiConfig: db.upiConfig });
+  });
+
+  app.post('/api/admin/payments/:id/verify', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const db = getDb();
+    const payment = db.payments.find((p) => p.id === req.params.id);
+    if (!payment) {
+      res.status(404).json({ error: 'Payment not found.' });
+      return;
+    }
+    payment.status = 'paid';
+    payment.verifiedAt = new Date().toISOString();
+    activateCampaignAfterPayment(db, payment.campaignId, payment.amountInr);
+    const inv = db.invoices.find((i) => i.paymentId === payment.id);
+    if (inv) {
+      inv.status = 'paid';
+    } else {
+      generateInvoiceForPayment(db, payment);
+    }
+    logActivity(req.session!.email, 'admin', 'VERIFY_PAYMENT', `Verified ₹${payment.amountInr} (${payment.referenceNumber})`);
+    saveDb(db);
+    res.json({ payment });
+  });
+
+  app.post('/api/admin/payments/:id/reject', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const db = getDb();
+    const payment = db.payments.find((p) => p.id === req.params.id);
+    if (!payment) {
+      res.status(404).json({ error: 'Payment not found.' });
+      return;
+    }
+    payment.status = 'failed';
+    if (payment.campaignId) {
+      const camp = db.campaigns.find((c) => c.id === payment.campaignId);
+      if (camp && camp.paymentStatus === 'pending_verification') {
+        camp.paymentStatus = 'unpaid';
+        camp.status = 'pending_payment';
+        camp.updatedAt = new Date().toISOString();
+      }
+    }
+    const inv = db.invoices.find((i) => i.paymentId === payment.id);
+    if (inv) {
+      inv.status = 'cancelled';
+    }
+    logActivity(req.session!.email, 'admin', 'REJECT_PAYMENT', `Rejected ₹${payment.amountInr} (${payment.referenceNumber})`);
+    saveDb(db);
+    res.json({ payment });
+  });
+
+  app.patch('/api/admin/inquiries/:id', requireAuth, requireAdmin, (req, res) => {
+    const db = getDb();
+    const inq = db.inquiries.find((i) => i.id === req.params.id);
+    if (!inq) {
+      res.status(404).json({ error: 'Inquiry not found.' });
+      return;
+    }
+    if (['new', 'replied', 'closed'].includes(req.body?.status)) inq.status = req.body.status;
+    if (typeof req.body?.adminNotes === 'string') inq.adminNotes = req.body.adminNotes.slice(0, 1000);
+    saveDb(db);
+    res.json({ inquiry: inq });
+  });
+
+  app.delete('/api/admin/inquiries/:id', requireAuth, requireAdmin, (req, res) => {
+    const db = getDb();
+    db.inquiries = db.inquiries.filter((i) => i.id !== req.params.id);
+    saveDb(db);
+    res.json({ ok: true });
+  });
+
+  app.patch('/api/admin/service-requests/:id', requireAuth, requireAdmin, async (req, res) => {
+    const id = String(req.params.id);
+    const updates: Record<string, string> = {};
+    if (['new', 'in_progress', 'quoted', 'completed', 'cancelled'].includes(req.body?.status)) {
+      updates.status = req.body.status;
+    }
+    if (typeof req.body?.adminNotes === 'string') {
+      updates.admin_notes = req.body.adminNotes.slice(0, 1000);
+    }
+
+    const sb = getServerSupabaseClient();
+    let updatedFromSupabase: ServiceRequest | null = null;
+    if (sb.configured && sb.client) {
+      if (Object.keys(updates).length > 0) {
+        const { data: row, error } = await sb.client
+          .from('service_requests')
+          .update(updates)
+          .eq('id', id)
+          .select('*')
+          .single();
+        if (error) {
+          const formatted = formatSupabaseDbError(error);
+          res.status(formatted.status).json(formatted.body);
+          return;
+        }
+        if (row) {
+          updatedFromSupabase = mapServiceRequestRow(row as Record<string, unknown>);
+        }
+      }
+    }
+
+    const db = getDb();
+    const sr = db.serviceRequests.find((s) => s.id === id);
+    if (!sr && !updatedFromSupabase) {
+      res.status(404).json({ error: 'Service request not found.' });
+      return;
+    }
+    if (sr) {
+      if (updates.status) sr.status = updates.status as ServiceRequest['status'];
+      if (typeof updates.admin_notes === 'string') sr.adminNotes = updates.admin_notes;
+      saveDb(db);
+    }
+    res.json({ request: updatedFromSupabase || sr });
+  });
+
+  app.delete('/api/admin/service-requests/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const id = String(req.params.id);
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      try {
+        await sb.client.from('service_requests').delete().eq('id', id);
+      } catch {
+        // Proceed to clean local mirror even if remote delete is temporarily unavailable
+      }
+    }
+    const db = getDb();
+    db.serviceRequests = db.serviceRequests.filter((s) => s.id !== id);
+    logActivity(req.session!.email, 'admin', 'DELETE_SERVICE_REQUEST', `Deleted service request ${id}`);
+    saveDb(db);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/export/:type', requireAuth, requireAdmin, (req, res) => {
+    const db = getDb();
+    const type = req.params.type;
+    if (type === 'campaigns') {
+      sendCsv(
+        res,
+        'adwafa-campaigns.csv',
+        ['ID', 'Title', 'Advertiser', 'Format', 'Model', 'Slot', 'Status', 'Budget (INR)', 'Spent (INR)', 'Remaining (INR)', 'Impressions', 'Clicks', 'Video Views', 'Blocked Clicks'],
+        db.campaigns.map((c) => [
+          c.id,
+          c.title,
+          c.companyName,
+          c.format,
+          c.pricingModel,
+          c.slotNumber ?? '',
+          c.status,
+          c.budget,
+          c.amountSpent,
+          c.remainingBalance,
+          c.impressions,
+          c.clicks,
+          c.videoViews,
+          c.blockedClicks,
+        ])
+      );
+      return;
+    }
+    if (type === 'payments') {
+      sendCsv(
+        res,
+        'adwafa-payments.csv',
+        ['ID', 'Advertiser', 'Email', 'Description', 'Amount (INR)', 'Provider', 'Reference', 'Status', 'Created At'],
+        db.payments.map((p) => [
+          p.id,
+          p.companyName,
+          p.advertiserEmail,
+          p.description,
+          p.amountInr,
+          p.provider,
+          p.referenceNumber,
+          p.status,
+          p.createdAt,
+        ])
+      );
+      return;
+    }
+    if (type === 'inquiries') {
+      sendCsv(
+        res,
+        'adwafa-inquiries.csv',
+        ['ID', 'Name', 'Email', 'Phone', 'Company', 'Topic', 'Budget', 'Status', 'Message', 'Created At'],
+        db.inquiries.map((i) => [
+          i.id,
+          i.name,
+          i.email,
+          i.phone,
+          i.company,
+          i.topic,
+          i.budgetRange,
+          i.status,
+          i.message,
+          i.createdAt,
+        ])
+      );
+      return;
+    }
+    sendCsv(
+      res,
+      'adwafa-tracking.csv',
+      ['ID', 'Campaign', 'Format', 'Event', 'Valid', 'Block Reason', 'IP Hash', 'Charged (INR)', 'Timestamp'],
+      db.trackingEvents.map((t) => [
+        t.id,
+        t.campaignTitle,
+        t.format,
+        t.eventType,
+        t.valid ? 'yes' : 'no',
+        t.blockReason ?? '',
+        t.ipHash,
+        t.amountCharged,
+        t.createdAt,
+      ])
+    );
+  });
+
+  // =========================================================================
+  // VITE / STATIC SERVING
+  // =========================================================================
+  const isProd = process.env.NODE_ENV === 'production';
+  if (!isProd) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(async (req, res, next) => {
+      if (req.method === 'GET' && req.path.toLowerCase() === '/adwafa.html') {
+        try {
+          const indexPath = path.resolve(process.cwd(), 'index.html');
+          const rawHtml = fs.readFileSync(indexPath, 'utf-8');
+          const html = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+          res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
+          return;
+        } catch (err) {
+          next(err);
+          return;
+        }
+      }
+      next();
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      const indexHtml = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexHtml)) {
+        res.sendFile(indexHtml);
+      } else {
+        res.status(404).send('Build output not found.');
+      }
+    });
+  }
+
+  const port = Number(process.env.PORT || 3000);
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`ADWAFA platform listening on http://0.0.0.0:${port}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start ADWAFA server:', err);
+  process.exit(1);
+});

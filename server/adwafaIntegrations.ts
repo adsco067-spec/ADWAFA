@@ -1,0 +1,96 @@
+import crypto from 'crypto';
+import type { IntegrationStatus } from '../src/types/adwafa.ts';
+
+export function getAdwafaIntegrationStatus(): IntegrationStatus {
+  const hasPostgres = Boolean(process.env.DATABASE_URL || (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY));
+  const hasRazorpayKey = Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_ID.trim());
+  const hasRazorpaySecret = Boolean(process.env.RAZORPAY_KEY_SECRET && process.env.RAZORPAY_KEY_SECRET.trim());
+  const hasCloudStorage = Boolean(
+    process.env.CLOUDINARY_URL ||
+      (process.env.S3_BUCKET && process.env.S3_ACCESS_KEY_ID && process.env.S3_SECRET_ACCESS_KEY)
+  );
+
+  return {
+    postgres: {
+      configured: hasPostgres,
+      message: hasPostgres
+        ? 'PostgreSQL / Supabase credentials detected on server.'
+        : 'Running on local atomic JSON store (server/data/adwafa-db.json). Add DATABASE_URL or SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY to connect managed PostgreSQL using supabase/migrations/002_adwafa_postgres_schema.sql.',
+      envVars: ['DATABASE_URL', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'],
+    },
+    razorpay: {
+      configured: hasRazorpayKey && hasRazorpaySecret,
+      keyIdPresent: hasRazorpayKey,
+      message:
+        hasRazorpayKey && hasRazorpaySecret
+          ? 'Razorpay server-side order creation & HMAC signature verification enabled.'
+          : 'Razorpay credentials not set. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Secrets to enable live Razorpay Checkout; manual UPI/bank reference verification stays available.',
+      envVars: ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET'],
+    },
+    cloudStorage: {
+      configured: hasCloudStorage,
+      message: hasCloudStorage
+        ? 'External cloud media storage credentials detected.'
+        : 'Uploads persist safely to server/uploads on local disk. Configure S3_* or CLOUDINARY_URL in Secrets for external cloud CDN storage.',
+      envVars: ['S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'CLOUDINARY_URL'],
+    },
+    botProtection: {
+      active: true,
+      message: 'Active server-side bot User-Agent filtering, IP+campaign cooldown deduplication, and rate limiting.',
+    },
+  };
+}
+
+export async function createRazorpayOrder(params: {
+  amountInr: number;
+  receipt: string;
+  notes: Record<string, string>;
+}): Promise<{ ok: true; orderId: string; keyId: string; amountPaise: number } | { ok: false; error: string }> {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  if (!keyId || !keySecret) {
+    return { ok: false, error: 'Razorpay credentials (RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET) are not configured on the server.' };
+  }
+
+  const amountPaise = Math.round(params.amountInr * 100);
+  const authHeader = `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`;
+
+  try {
+    const resp = await fetch('https://api.razorpay.com/v1/orders', {
+      method: 'POST',
+      headers: {
+        Authorization: authHeader,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        amount: amountPaise,
+        currency: 'INR',
+        receipt: params.receipt.slice(0, 40),
+        notes: params.notes,
+      }),
+    });
+    if (!resp.ok) {
+      const errText = await resp.text();
+      return { ok: false, error: `Razorpay order creation failed (${resp.status}): ${errText.slice(0, 160)}` };
+    }
+    const order = (await resp.json()) as { id: string; amount: number };
+    return { ok: true, orderId: order.id, keyId, amountPaise: order.amount };
+  } catch {
+    return { ok: false, error: 'Could not reach Razorpay API endpoint.' };
+  }
+}
+
+export function verifyRazorpaySignature(params: {
+  orderId: string;
+  paymentId: string;
+  signature: string;
+}): boolean {
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  if (!keySecret) return false;
+  const payload = `${params.orderId}|${params.paymentId}`;
+  const expected = crypto.createHmac('sha256', keySecret).update(payload).digest('hex');
+  const bufA = Buffer.from(expected, 'utf-8');
+  const bufB = Buffer.from(params.signature, 'utf-8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}

@@ -1,0 +1,1695 @@
+{
+  "users": [],
+  "clients": [
+    {
+      "id": "cli_demo_vanguard",
+      "companyName": "Vanguard Mobility Group (Sample Client)",
+      "contactName": "Alex Mercer",
+      "email": "alex@vanguard-sample.example",
+      "phone": "+1 (415) 555-0148",
+      "industry": "Clean Mobility & Fleet Tech",
+      "website": "https://vanguard-sample.example",
+      "monthlyBudget": 12000,
+      "status": "active",
+      "assignedServices": [
+        "On-Page SEO",
+        "Off-Page SEO",
+        "Technical SEO"
+      ],
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    }
+  ],
+  "services": [
+    {
+      "id": "srv_on_page_seo",
+      "slug": "on-page-seo",
+      "title": "On-Page SEO",
+      "category": "Search Engine Optimization",
+      "shortDescription": "Intent-mapped keyword architecture, semantic HTML hierarchy, internal linking, and conversion-focused content optimization.",
+      "fullDescription": "ADSCO engineers every page on your domain for search clarity and commercial conversion. We align search intent with structured heading hierarchies, metadata precision, internal link equity, and media optimization so high-intent buyers find and act on your core pages.",
+      "features": [
+        "Keyword optimization mapped to commercial & informational search intent",
+        "Meta title and meta description engineering for higher organic CTR",
+        "Semantic H1–H4 heading optimization across landing and product templates",
+        "Strategic internal linking architecture to strengthen priority money pages",
+        "Image SEO with descriptive alt attributes, compression, and structured naming",
+        "Editorial content optimization for topical authority and readability"
+      ],
+      "benefits": [
+        "Higher organic click-through rates from qualified searchers",
+        "Clearer topical authority signals across core revenue pages",
+        "Reduced bounce rates through faster, intent-matched content structure",
+        "Compounding organic traffic without rising paid click costs"
+      ],
+      "processSteps": [
+        {
+          "step": "01",
+          "title": "Intent & SERP Mapping",
+          "detail": "Cluster target keywords by buyer stage and audit competing SERP structures."
+        },
+        {
+          "step": "02",
+          "title": "Metadata & Hierarchy Rewrite",
+          "detail": "Optimize titles, descriptions, H1–H3 tags, and canonical signals."
+        },
+        {
+          "step": "03",
+          "title": "Internal Link Graph",
+          "detail": "Connect supporting editorial hubs to commercial landing pages."
+        },
+        {
+          "step": "04",
+          "title": "Media & Copy Calibration",
+          "detail": "Refine copy depth, semantic entities, and image SEO attributes."
+        }
+      ],
+      "startingPrice": 1800,
+      "isActive": true,
+      "displayOrder": 1
+    },
+    {
+      "id": "srv_off_page_seo",
+      "slug": "off-page-seo",
+      "title": "Off-Page SEO",
+      "category": "Search Engine Optimization",
+      "shortDescription": "Editorial backlink acquisition, digital PR, guest contributions, and authoritative brand mentions that build durable domain trust.",
+      "fullDescription": "Search rankings in competitive markets depend on credible third-party validation. ADSCO runs white-hat outreach, digital PR placements, and editorial partnerships that earn high-authority backlinks and unlinked brand mentions from publications your buyers actually read.",
+      "features": [
+        "Quality backlink building from vetted industry and editorial publications",
+        "Custom link building strategy aligned with competitor authority gaps",
+        "Editorial guest posting authored by subject-matter strategists",
+        "Domain authority building through data studies and original research assets",
+        "Proactive brand mentions monitoring and link reclamation"
+      ],
+      "benefits": [
+        "Stronger domain authority to compete on high-value commercial keywords",
+        "Referral traffic from credible industry publications",
+        "Clean, algorithm-resilient backlink profile free of spam networks",
+        "Increased brand visibility across AI search and editorial citations"
+      ],
+      "processSteps": [
+        {
+          "step": "01",
+          "title": "Authority Gap Audit",
+          "detail": "Benchmark referring domains, anchor distribution, and competitor link velocity."
+        },
+        {
+          "step": "02",
+          "title": "Linkable Asset Creation",
+          "detail": "Produce original benchmarks, guides, or tools journalists cite naturally."
+        },
+        {
+          "step": "03",
+          "title": "Targeted Editorial Outreach",
+          "detail": "Pitch relevant editors and secure contextual placements."
+        },
+        {
+          "step": "04",
+          "title": "Citation & Anchor Governance",
+          "detail": "Monitor new links, reclaim brand mentions, and maintain natural velocity."
+        }
+      ],
+      "startingPrice": 2200,
+      "isActive": true,
+      "displayOrder": 2
+    },
+    {
+      "id": "srv_technical_seo",
+      "slug": "technical-seo",
+      "title": "Technical SEO",
+      "category": "Search Engine Optimization",
+      "shortDescription": "Deep crawl diagnostics, Core Web Vitals engineering, structured schema markup, and clean indexation architecture.",
+      "fullDescription": "Before content or links can perform, search engines must crawl, render, and index your site cleanly. ADSCO eliminates crawl waste, improves Core Web Vitals, deploys validated JSON-LD schema markup, and keeps sitemaps and canonical rules airtight.",
+      "features": [
+        "Comprehensive website audits covering crawlability, render budgets, and redirects",
+        "Core Web Vitals optimization (LCP, INP, CLS) across mobile and desktop",
+        "Website speed optimization including asset bundling, caching, and font loading",
+        "Indexing and crawling governance via robots.txt, canonicals, and log analysis",
+        "Rich Schema markup (Organization, Product, FAQ, Article, LocalBusiness)",
+        "Dynamic XML sitemap management and Search Console error resolution"
+      ],
+      "benefits": [
+        "Faster page loads that directly improve both rankings and conversion rates",
+        "Zero wasted crawl budget on duplicate parameters or dead redirect chains",
+        "Enhanced search appearance with validated rich snippets",
+        "Clean technical foundation ahead of site migrations or product launches"
+      ],
+      "processSteps": [
+        {
+          "step": "01",
+          "title": "Full Crawl & Log Diagnostics",
+          "detail": "Inspect status codes, orphan URLs, canonical conflicts, and index bloat."
+        },
+        {
+          "step": "02",
+          "title": "Core Web Vitals Engineering",
+          "detail": "Eliminate render-blocking scripts, layout shifts, and slow server responses."
+        },
+        {
+          "step": "03",
+          "title": "Schema & Sitemap Deployment",
+          "detail": "Implement validated JSON-LD schemas and segmented XML sitemaps."
+        },
+        {
+          "step": "04",
+          "title": "Ongoing Health Monitoring",
+          "detail": "Track Search Console coverage and prevent regressions across releases."
+        }
+      ],
+      "startingPrice": 2400,
+      "isActive": true,
+      "displayOrder": 3
+    }
+  ],
+  "enquiries": [
+    {
+      "id": "enq_sample_1",
+      "name": "Sophia Chen",
+      "email": "sophia@meridian-cloud.example",
+      "phone": "+1 (650) 555-0192",
+      "company": "Meridian Cloud",
+      "requiredService": "Technical SEO",
+      "projectBudget": "$5,000 – $15,000 / mo",
+      "message": "Looking for a technical SEO audit ahead of our Q1 domain migration and Google Search expansion.",
+      "status": "new",
+      "adminNotes": "",
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    }
+  ],
+  "adAccounts": [
+    {
+      "id": "acc_google_demo",
+      "clientId": "cli_demo_vanguard",
+      "platform": "google_ads",
+      "accountName": "Vanguard Google Ads (Sample)",
+      "externalAccountId": "482-910-3340",
+      "connectionStatus": "pending_config",
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    },
+    {
+      "id": "acc_meta_demo",
+      "clientId": "cli_demo_vanguard",
+      "platform": "meta_ads",
+      "accountName": "Vanguard Meta Business (Sample)",
+      "externalAccountId": "act_904218733",
+      "connectionStatus": "pending_config",
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    }
+  ],
+  "campaigns": [
+    {
+      "id": "cmp_demo_search",
+      "clientId": "cli_demo_vanguard",
+      "clientName": "Vanguard Mobility Group (Sample Client)",
+      "adAccountId": "acc_google_demo",
+      "name": "Fleet Telemetry Search — North America",
+      "platform": "Google Ads",
+      "objective": "Qualified B2B Demo Requests",
+      "status": "active",
+      "dataSource": "demo",
+      "dailyBudget": 220,
+      "totalBudget": 6600,
+      "amountSpent": 4820,
+      "startDate": "2026-11-01",
+      "endDate": "2026-12-31",
+      "targetLocations": "United States, Canada",
+      "targetAudience": "Fleet Operations Directors, Logistics VPs",
+      "ageRange": "28-60",
+      "genderTargeting": "All",
+      "keywords": [
+        "commercial fleet telemetry",
+        "ev fleet tracking software",
+        "fleet maintenance platform"
+      ],
+      "adCopy": "Cut commercial fleet downtime by 28%. Live route diagnostics and predictive maintenance.",
+      "creativeUrls": [
+        "/src/assets/images/portfolio_fintech_launch_1796916788756.jpg"
+      ],
+      "landingPageUrl": "https://vanguard-sample.example/fleet-demo",
+      "notes": "Sample demo campaign illustrating Google Ads structure and metrics.",
+      "impressions": 142800,
+      "reach": 96400,
+      "clicks": 6140,
+      "leads": 198,
+      "conversions": 64,
+      "revenue": 24960,
+      "createdAt": "2026-12-10T15:49:20.331Z",
+      "updatedAt": "2026-12-10T15:49:20.331Z"
+    },
+    {
+      "id": "cmp_demo_meta",
+      "clientId": "cli_demo_vanguard",
+      "clientName": "Vanguard Mobility Group (Sample Client)",
+      "adAccountId": "acc_meta_demo",
+      "name": "Executive Case Study Retargeting — Meta",
+      "platform": "Meta Ads",
+      "objective": "Lead Generation & Retargeting",
+      "status": "active",
+      "dataSource": "demo",
+      "dailyBudget": 140,
+      "totalBudget": 4200,
+      "amountSpent": 3110,
+      "startDate": "2026-11-10",
+      "endDate": "2026-12-31",
+      "targetLocations": "United States (Tier-1 Metros)",
+      "targetAudience": "Website Visitors (30d) + Lookalike 2% B2B Buyers",
+      "ageRange": "30-58",
+      "genderTargeting": "All",
+      "keywords": [
+        "fleet automation",
+        "logistics efficiency"
+      ],
+      "adCopy": "See how regional logistics teams reduced fuel waste by 19% in 90 days.",
+      "creativeUrls": [
+        "/src/assets/images/banner_performance_ads_1796916788281.jpg"
+      ],
+      "landingPageUrl": "https://vanguard-sample.example/case-study",
+      "notes": "Sample demo campaign illustrating Meta Ads metrics and targeting.",
+      "impressions": 218400,
+      "reach": 124500,
+      "clicks": 4368,
+      "leads": 142,
+      "conversions": 41,
+      "revenue": 15170,
+      "createdAt": "2026-12-10T15:49:20.331Z",
+      "updatedAt": "2026-12-10T15:49:20.331Z"
+    }
+  ],
+  "campaignMetrics": [
+    {
+      "id": "met_g_29",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-11",
+      "impressions": 4713,
+      "reach": 3299,
+      "clicks": 222,
+      "spend": 153,
+      "conversions": 4,
+      "leads": 7,
+      "revenue": 869,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_29",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-11",
+      "impressions": 7889,
+      "reach": 4567,
+      "clicks": 154,
+      "spend": 105,
+      "conversions": 2,
+      "leads": 6,
+      "revenue": 493,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_28",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-12",
+      "impressions": 4516,
+      "reach": 3168,
+      "clicks": 199,
+      "spend": 171,
+      "conversions": 3,
+      "leads": 6,
+      "revenue": 808,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_28",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-12",
+      "impressions": 7648,
+      "reach": 4394,
+      "clicks": 135,
+      "spend": 120,
+      "conversions": 1,
+      "leads": 5,
+      "revenue": 636,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_27",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-13",
+      "impressions": 5219,
+      "reach": 3637,
+      "clicks": 221,
+      "spend": 154,
+      "conversions": 2,
+      "leads": 9,
+      "revenue": 987,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_27",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-13",
+      "impressions": 7407,
+      "reach": 4221,
+      "clicks": 154,
+      "spend": 109,
+      "conversions": 2,
+      "leads": 4,
+      "revenue": 589,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_26",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-14",
+      "impressions": 5022,
+      "reach": 3506,
+      "clicks": 198,
+      "spend": 172,
+      "conversions": 4,
+      "leads": 8,
+      "revenue": 926,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_26",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-14",
+      "impressions": 7166,
+      "reach": 4798,
+      "clicks": 135,
+      "spend": 98,
+      "conversions": 1,
+      "leads": 6,
+      "revenue": 542,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_25",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-15",
+      "impressions": 4825,
+      "reach": 3375,
+      "clicks": 220,
+      "spend": 155,
+      "conversions": 3,
+      "leads": 7,
+      "revenue": 865,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_25",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-15",
+      "impressions": 6925,
+      "reach": 4625,
+      "clicks": 154,
+      "spend": 113,
+      "conversions": 2,
+      "leads": 5,
+      "revenue": 495,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_24",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-16",
+      "impressions": 4628,
+      "reach": 3244,
+      "clicks": 197,
+      "spend": 173,
+      "conversions": 2,
+      "leads": 6,
+      "revenue": 804,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_24",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-16",
+      "impressions": 7884,
+      "reach": 4452,
+      "clicks": 135,
+      "spend": 102,
+      "conversions": 1,
+      "leads": 4,
+      "revenue": 638,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_23",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-17",
+      "impressions": 4431,
+      "reach": 3113,
+      "clicks": 219,
+      "spend": 156,
+      "conversions": 4,
+      "leads": 9,
+      "revenue": 983,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_23",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-17",
+      "impressions": 7643,
+      "reach": 4279,
+      "clicks": 154,
+      "spend": 117,
+      "conversions": 2,
+      "leads": 6,
+      "revenue": 591,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_22",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-18",
+      "impressions": 5134,
+      "reach": 3582,
+      "clicks": 196,
+      "spend": 174,
+      "conversions": 3,
+      "leads": 8,
+      "revenue": 922,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_22",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-18",
+      "impressions": 7402,
+      "reach": 4106,
+      "clicks": 135,
+      "spend": 106,
+      "conversions": 1,
+      "leads": 5,
+      "revenue": 544,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_21",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-19",
+      "impressions": 4937,
+      "reach": 3451,
+      "clicks": 218,
+      "spend": 157,
+      "conversions": 2,
+      "leads": 7,
+      "revenue": 861,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_21",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-19",
+      "impressions": 7161,
+      "reach": 4683,
+      "clicks": 154,
+      "spend": 121,
+      "conversions": 2,
+      "leads": 4,
+      "revenue": 497,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_20",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-20",
+      "impressions": 4740,
+      "reach": 3320,
+      "clicks": 195,
+      "spend": 175,
+      "conversions": 4,
+      "leads": 6,
+      "revenue": 800,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_20",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-20",
+      "impressions": 6920,
+      "reach": 4510,
+      "clicks": 135,
+      "spend": 110,
+      "conversions": 1,
+      "leads": 6,
+      "revenue": 640,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_19",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-21",
+      "impressions": 4543,
+      "reach": 3189,
+      "clicks": 217,
+      "spend": 158,
+      "conversions": 3,
+      "leads": 9,
+      "revenue": 979,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_19",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-21",
+      "impressions": 7879,
+      "reach": 4337,
+      "clicks": 154,
+      "spend": 99,
+      "conversions": 2,
+      "leads": 5,
+      "revenue": 593,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_18",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-22",
+      "impressions": 5246,
+      "reach": 3658,
+      "clicks": 194,
+      "spend": 176,
+      "conversions": 2,
+      "leads": 8,
+      "revenue": 918,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_18",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-22",
+      "impressions": 7638,
+      "reach": 4164,
+      "clicks": 135,
+      "spend": 114,
+      "conversions": 1,
+      "leads": 4,
+      "revenue": 546,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_17",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-23",
+      "impressions": 5049,
+      "reach": 3527,
+      "clicks": 216,
+      "spend": 159,
+      "conversions": 4,
+      "leads": 7,
+      "revenue": 857,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_17",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-23",
+      "impressions": 7397,
+      "reach": 4741,
+      "clicks": 154,
+      "spend": 103,
+      "conversions": 2,
+      "leads": 6,
+      "revenue": 499,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_16",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-24",
+      "impressions": 4852,
+      "reach": 3396,
+      "clicks": 193,
+      "spend": 177,
+      "conversions": 3,
+      "leads": 6,
+      "revenue": 796,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_16",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-24",
+      "impressions": 7156,
+      "reach": 4568,
+      "clicks": 135,
+      "spend": 118,
+      "conversions": 1,
+      "leads": 5,
+      "revenue": 642,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_15",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-25",
+      "impressions": 4655,
+      "reach": 3265,
+      "clicks": 215,
+      "spend": 160,
+      "conversions": 2,
+      "leads": 9,
+      "revenue": 975,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_15",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-25",
+      "impressions": 6915,
+      "reach": 4395,
+      "clicks": 154,
+      "spend": 107,
+      "conversions": 2,
+      "leads": 4,
+      "revenue": 595,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_14",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-26",
+      "impressions": 4458,
+      "reach": 3134,
+      "clicks": 192,
+      "spend": 178,
+      "conversions": 4,
+      "leads": 8,
+      "revenue": 914,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_14",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-26",
+      "impressions": 7874,
+      "reach": 4222,
+      "clicks": 135,
+      "spend": 122,
+      "conversions": 1,
+      "leads": 6,
+      "revenue": 548,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_13",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-27",
+      "impressions": 5161,
+      "reach": 3603,
+      "clicks": 214,
+      "spend": 161,
+      "conversions": 3,
+      "leads": 7,
+      "revenue": 853,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_13",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-27",
+      "impressions": 7633,
+      "reach": 4799,
+      "clicks": 154,
+      "spend": 111,
+      "conversions": 2,
+      "leads": 5,
+      "revenue": 501,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_12",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-28",
+      "impressions": 4964,
+      "reach": 3472,
+      "clicks": 191,
+      "spend": 179,
+      "conversions": 2,
+      "leads": 6,
+      "revenue": 792,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_12",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-28",
+      "impressions": 7392,
+      "reach": 4626,
+      "clicks": 135,
+      "spend": 100,
+      "conversions": 1,
+      "leads": 4,
+      "revenue": 644,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_11",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-29",
+      "impressions": 4767,
+      "reach": 3341,
+      "clicks": 213,
+      "spend": 162,
+      "conversions": 4,
+      "leads": 9,
+      "revenue": 971,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_11",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-29",
+      "impressions": 7151,
+      "reach": 4453,
+      "clicks": 154,
+      "spend": 115,
+      "conversions": 2,
+      "leads": 6,
+      "revenue": 597,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_10",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-11-30",
+      "impressions": 4570,
+      "reach": 3210,
+      "clicks": 190,
+      "spend": 180,
+      "conversions": 3,
+      "leads": 8,
+      "revenue": 910,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_10",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-11-30",
+      "impressions": 6910,
+      "reach": 4280,
+      "clicks": 135,
+      "spend": 104,
+      "conversions": 1,
+      "leads": 5,
+      "revenue": 550,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_9",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-12-01",
+      "impressions": 5273,
+      "reach": 3679,
+      "clicks": 212,
+      "spend": 163,
+      "conversions": 2,
+      "leads": 7,
+      "revenue": 849,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_9",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-12-01",
+      "impressions": 7869,
+      "reach": 4107,
+      "clicks": 154,
+      "spend": 119,
+      "conversions": 2,
+      "leads": 4,
+      "revenue": 503,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_8",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-12-02",
+      "impressions": 5076,
+      "reach": 3548,
+      "clicks": 189,
+      "spend": 181,
+      "conversions": 4,
+      "leads": 6,
+      "revenue": 788,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_8",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-12-02",
+      "impressions": 7628,
+      "reach": 4684,
+      "clicks": 135,
+      "spend": 108,
+      "conversions": 1,
+      "leads": 6,
+      "revenue": 646,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_7",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-12-03",
+      "impressions": 4879,
+      "reach": 3417,
+      "clicks": 211,
+      "spend": 164,
+      "conversions": 3,
+      "leads": 9,
+      "revenue": 967,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_7",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-12-03",
+      "impressions": 7387,
+      "reach": 4511,
+      "clicks": 154,
+      "spend": 123,
+      "conversions": 2,
+      "leads": 5,
+      "revenue": 599,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_6",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-12-04",
+      "impressions": 4682,
+      "reach": 3286,
+      "clicks": 188,
+      "spend": 182,
+      "conversions": 2,
+      "leads": 8,
+      "revenue": 906,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_6",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-12-04",
+      "impressions": 7146,
+      "reach": 4338,
+      "clicks": 135,
+      "spend": 112,
+      "conversions": 1,
+      "leads": 4,
+      "revenue": 552,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_5",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-12-05",
+      "impressions": 4485,
+      "reach": 3155,
+      "clicks": 210,
+      "spend": 165,
+      "conversions": 4,
+      "leads": 7,
+      "revenue": 845,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_5",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-12-05",
+      "impressions": 6905,
+      "reach": 4165,
+      "clicks": 154,
+      "spend": 101,
+      "conversions": 2,
+      "leads": 6,
+      "revenue": 505,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_4",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-12-06",
+      "impressions": 5188,
+      "reach": 3624,
+      "clicks": 187,
+      "spend": 183,
+      "conversions": 3,
+      "leads": 6,
+      "revenue": 784,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_4",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-12-06",
+      "impressions": 7864,
+      "reach": 4742,
+      "clicks": 135,
+      "spend": 116,
+      "conversions": 1,
+      "leads": 5,
+      "revenue": 648,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_3",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-12-07",
+      "impressions": 4991,
+      "reach": 3493,
+      "clicks": 209,
+      "spend": 166,
+      "conversions": 2,
+      "leads": 9,
+      "revenue": 963,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_3",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-12-07",
+      "impressions": 7623,
+      "reach": 4569,
+      "clicks": 154,
+      "spend": 105,
+      "conversions": 2,
+      "leads": 4,
+      "revenue": 601,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_2",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-12-08",
+      "impressions": 4794,
+      "reach": 3362,
+      "clicks": 186,
+      "spend": 184,
+      "conversions": 4,
+      "leads": 8,
+      "revenue": 902,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_2",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-12-08",
+      "impressions": 7382,
+      "reach": 4396,
+      "clicks": 135,
+      "spend": 120,
+      "conversions": 1,
+      "leads": 6,
+      "revenue": 554,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_1",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-12-09",
+      "impressions": 4597,
+      "reach": 3231,
+      "clicks": 208,
+      "spend": 167,
+      "conversions": 3,
+      "leads": 7,
+      "revenue": 841,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_1",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-12-09",
+      "impressions": 7141,
+      "reach": 4223,
+      "clicks": 154,
+      "spend": 109,
+      "conversions": 2,
+      "leads": 5,
+      "revenue": 507,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_g_0",
+      "campaignId": "cmp_demo_search",
+      "date": "2026-12-10",
+      "impressions": 4400,
+      "reach": 3100,
+      "clicks": 185,
+      "spend": 150,
+      "conversions": 2,
+      "leads": 6,
+      "revenue": 780,
+      "dataSource": "demo"
+    },
+    {
+      "id": "met_m_0",
+      "campaignId": "cmp_demo_meta",
+      "date": "2026-12-10",
+      "impressions": 6900,
+      "reach": 4050,
+      "clicks": 135,
+      "spend": 98,
+      "conversions": 1,
+      "leads": 4,
+      "revenue": 460,
+      "dataSource": "demo"
+    }
+  ],
+  "campaignRequests": [],
+  "seoProjects": [
+    {
+      "id": "seo_demo_vanguard",
+      "clientId": "cli_demo_vanguard",
+      "clientName": "Vanguard Mobility Group (Sample Client)",
+      "projectName": "Vanguard Commercial Organic Growth",
+      "targetDomain": "vanguard-sample.example",
+      "assignedTeam": "Elena Rostova, David Mercer",
+      "organicTraffic": 18420,
+      "backlinksCount": 412,
+      "domainAuthority": null,
+      "daProvider": "Connect Moz / Ahrefs provider for live DA",
+      "progressPercentage": 74,
+      "auditSummary": "Core Web Vitals passing on 94% of commercial URLs; 18 schema templates deployed.",
+      "status": "active",
+      "dataSource": "demo",
+      "keywords": [
+        {
+          "id": "kw_1",
+          "keyword": "commercial fleet telemetry software",
+          "searchVolume": 3400,
+          "currentRank": 3,
+          "previousRank": 7,
+          "targetUrl": "/platform/telemetry",
+          "updatedAt": "2026-12-10T15:49:20.331Z"
+        },
+        {
+          "id": "kw_2",
+          "keyword": "ev fleet charging management",
+          "searchVolume": 2900,
+          "currentRank": 5,
+          "previousRank": 11,
+          "targetUrl": "/solutions/ev-fleet",
+          "updatedAt": "2026-12-10T15:49:20.331Z"
+        },
+        {
+          "id": "kw_3",
+          "keyword": "predictive fleet maintenance",
+          "searchVolume": 1900,
+          "currentRank": 4,
+          "previousRank": 6,
+          "targetUrl": "/platform/maintenance",
+          "updatedAt": "2026-12-10T15:49:20.331Z"
+        }
+      ],
+      "tasks": [
+        {
+          "id": "tsk_1",
+          "title": "Deploy Organization & SoftwareApplication JSON-LD schema",
+          "category": "Technical SEO",
+          "status": "completed",
+          "dueDate": "2026-11-18"
+        },
+        {
+          "id": "tsk_2",
+          "title": "Rewrite meta titles & H1 hierarchy across 14 solution pages",
+          "category": "On-Page SEO",
+          "status": "completed",
+          "dueDate": "2026-11-28"
+        },
+        {
+          "id": "tsk_3",
+          "title": "Publish Q4 EV Fleet Cost Benchmark Study for editorial outreach",
+          "category": "Off-Page SEO",
+          "status": "in_progress",
+          "dueDate": "2026-12-18"
+        },
+        {
+          "id": "tsk_4",
+          "title": "Eliminate legacy parameter URLs from XML sitemap",
+          "category": "Technical SEO",
+          "status": "pending",
+          "dueDate": "2026-12-22"
+        }
+      ],
+      "reports": [
+        {
+          "id": "rep_nov_2026",
+          "reportMonth": "November 2026",
+          "summary": "Organic non-brand traffic increased 26% MoM following technical schema deployment and internal link restructuring.",
+          "highlights": [
+            "11 priority commercial keywords moved into Top 5 positions",
+            "LCP reduced from 3.4s to 1.6s on mobile product pages",
+            "14 new editorial backlinks acquired from logistics publications"
+          ],
+          "organicTraffic": 18420,
+          "backlinksCount": 412,
+          "publishedAt": "2026-12-10T15:49:20.331Z"
+        }
+      ],
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    }
+  ],
+  "invoices": [
+    {
+      "id": "inv_demo_1041",
+      "clientId": "cli_demo_vanguard",
+      "clientName": "Vanguard Mobility Group (Sample Client)",
+      "invoiceNumber": "ADSCO-2026-1041",
+      "invoiceDate": "2026-11-01",
+      "dueDate": "2026-11-15",
+      "items": [
+        {
+          "id": "ii_1",
+          "description": "Technical & On-Page SEO Retainer",
+          "quantity": 1,
+          "unitPrice": 2400,
+          "lineTotal": 2400
+        },
+        {
+          "id": "ii_2",
+          "description": "Google & Meta Paid Media Management",
+          "quantity": 1,
+          "unitPrice": 2500,
+          "lineTotal": 2500
+        }
+      ],
+      "subtotal": 4900,
+      "taxRate": 0.08,
+      "taxAmount": 392,
+      "totalAmount": 5292,
+      "status": "paid",
+      "notes": "Sample verified invoice record.",
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    },
+    {
+      "id": "inv_demo_1089",
+      "clientId": "cli_demo_vanguard",
+      "clientName": "Vanguard Mobility Group (Sample Client)",
+      "invoiceNumber": "ADSCO-2026-1089",
+      "invoiceDate": "2026-12-01",
+      "dueDate": "2026-12-15",
+      "items": [
+        {
+          "id": "ii_3",
+          "description": "Technical & On-Page SEO Retainer",
+          "quantity": 1,
+          "unitPrice": 2400,
+          "lineTotal": 2400
+        },
+        {
+          "id": "ii_4",
+          "description": "Google & Meta Paid Media Management",
+          "quantity": 1,
+          "unitPrice": 2500,
+          "lineTotal": 2500
+        }
+      ],
+      "subtotal": 4900,
+      "taxRate": 0.08,
+      "taxAmount": 392,
+      "totalAmount": 5292,
+      "status": "pending",
+      "notes": "December monthly agency retainer.",
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    }
+  ],
+  "payments": [
+    {
+      "id": "pay_demo_1",
+      "invoiceId": "inv_demo_1041",
+      "invoiceNumber": "ADSCO-2026-1041",
+      "clientId": "cli_demo_vanguard",
+      "clientName": "Vanguard Mobility Group (Sample Client)",
+      "amount": 5292,
+      "paymentMethod": "ACH Wire Transfer (Verified Offline)",
+      "referenceNumber": "ACH-992104",
+      "status": "verified",
+      "paidAt": "2026-11-12T14:20:00Z"
+    }
+  ],
+  "messages": [
+    {
+      "id": "msg_sample_1",
+      "clientId": "cli_demo_vanguard",
+      "senderRole": "admin",
+      "senderName": "David Mercer (ADSCO)",
+      "body": "Welcome to the ADSCO Client Workspace. Your November SEO report is published and your Q4 search campaigns are ready for review.",
+      "attachments": [],
+      "isRead": false,
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    }
+  ],
+  "notifications": [
+    {
+      "id": "not_sample_1",
+      "clientId": "cli_demo_vanguard",
+      "targetRole": "client",
+      "title": "Monthly SEO Report Published",
+      "message": "November 2026 SEO report is now available for download.",
+      "category": "seo",
+      "isRead": false,
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    }
+  ],
+  "reviews": [
+    {
+      "id": "rev_1",
+      "customerName": "Claire Thornton",
+      "company": "Orion Ledger Systems",
+      "role": "VP of Revenue Operations",
+      "rating": 5,
+      "reviewText": "Before ADSCO, our paid search budget was bleeding into broad B2C queries and our technical crawl budget was fragmented. Within two quarters of restructuring our campaigns and fixing Core Web Vitals, qualified demos rose 184% with complete reporting clarity.",
+      "status": "approved",
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    },
+    {
+      "id": "rev_2",
+      "customerName": "Marcus Vance",
+      "company": "Kōn Botanical Studio",
+      "role": "Co-Founder",
+      "rating": 5,
+      "reviewText": "ADSCO treats ad spend like capital allocation, not guesswork. Their creative testing cadence on Meta combined with on-page collection SEO lifted our blended ROAS to 4.6x while cutting wasted impressions.",
+      "status": "approved",
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    },
+    {
+      "id": "rev_3",
+      "customerName": "Priya Nair",
+      "company": "Apex Infrastructure Group",
+      "role": "Chief Marketing Officer",
+      "rating": 5,
+      "reviewText": "What sets ADSCO apart is accountability. Every ranking shift, backlink placement, and campaign adjustment lives in one transparent client workspace—no vanity metrics or opaque agency decks.",
+      "status": "approved",
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    }
+  ],
+  "portfolioProjects": [
+    {
+      "id": "port_orion_fintech",
+      "title": "Multi-Channel Demand Capture & Technical SEO Overhaul",
+      "clientName": "Orion Ledger Systems",
+      "serviceCategory": "Google Ads & Technical SEO",
+      "description": "Rebuilt search architecture across 140+ product pages and restructured Google Search campaigns around high-intent CFO and finance-ops workflows.",
+      "resultsSummary": "+184% Qualified Demo Pipeline in 6 Months with 34% Lower Acquisition Cost",
+      "metrics": [
+        {
+          "label": "Qualified Pipeline",
+          "value": "+184%"
+        },
+        {
+          "label": "Cost Per Demo",
+          "value": "-34%"
+        },
+        {
+          "label": "Organic Traffic",
+          "value": "3.2x"
+        }
+      ],
+      "imageUrl": "/src/assets/images/portfolio_fintech_launch_1796916788756.jpg",
+      "isFeatured": true,
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    },
+    {
+      "id": "port_kon_luxury",
+      "title": "Editorial Meta Creative & Organic Search Scale",
+      "clientName": "Kōn Botanical Studio",
+      "serviceCategory": "Meta Ads & On-Page SEO",
+      "description": "Paired studio-grade creative storytelling on Meta with collection-level on-page SEO and structured product schema for international D2C expansion.",
+      "resultsSummary": "4.6x Blended Paid Social ROAS Across Q3–Q4 Seasonal Launches",
+      "metrics": [
+        {
+          "label": "Blended ROAS",
+          "value": "4.6x"
+        },
+        {
+          "label": "Non-Brand Clicks",
+          "value": "+210%"
+        },
+        {
+          "label": "Page Speed LCP",
+          "value": "1.1s"
+        }
+      ],
+      "imageUrl": "/src/assets/images/portfolio_luxury_retail_1796916788731.jpg",
+      "isFeatured": true,
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    },
+    {
+      "id": "port_apex_b2b",
+      "title": "Enterprise Brand Positioning & Off-Page Authority Program",
+      "clientName": "Apex Infrastructure Group",
+      "serviceCategory": "Off-Page SEO & Strategy",
+      "description": "Executed a 9-month digital PR and industry research program securing tier-one trade publications while aligning paid LinkedIn and Search retargeting.",
+      "resultsSummary": "68 Authoritative Referring Domains & $2.9M Influenced Enterprise Pipeline",
+      "metrics": [
+        {
+          "label": "Influenced Pipeline",
+          "value": "$2.9M"
+        },
+        {
+          "label": "Editorial Backlinks",
+          "value": "68"
+        },
+        {
+          "label": "Top-3 Keywords",
+          "value": "42"
+        }
+      ],
+      "imageUrl": "/src/assets/images/portfolio_saas_enterprise_1796916789285.jpg",
+      "isFeatured": true,
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    }
+  ],
+  "promotionalBanners": [
+    {
+      "id": "ban_q4_growth",
+      "heading": "Grow Your Business With Smarter Digital Marketing.",
+      "description": "ADSCO unifies performance advertising, technical SEO, and creative production into one accountable growth engine built for measurable revenue.",
+      "ctaLabel": "Get Started",
+      "ctaUrl": "#contact",
+      "imageUrl": "/src/assets/images/hero_adsco_campaign_1796916788314.jpg",
+      "isActive": true,
+      "displayOrder": 1,
+      "startDate": "2026-01-01",
+      "endDate": "2027-12-31"
+    },
+    {
+      "id": "ban_seo_audit",
+      "heading": "Technical & On-Page SEO Built For Commercial Pipeline.",
+      "description": "Book a comprehensive 48-point search architecture and Core Web Vitals diagnostic before your next product launch or site migration.",
+      "ctaLabel": "Explore Services",
+      "ctaUrl": "#services",
+      "imageUrl": "/src/assets/images/banner_performance_ads_1796916788281.jpg",
+      "isActive": true,
+      "displayOrder": 2,
+      "startDate": "2026-01-01",
+      "endDate": "2027-12-31"
+    }
+  ],
+  "teamMembers": [
+    {
+      "id": "tm_1",
+      "name": "David Mercer",
+      "role": "Managing Partner & Head of Strategy",
+      "specialty": "Full-Funnel Growth Architecture",
+      "bio": "14 years leading acquisition strategy for high-growth B2B SaaS and international consumer brands.",
+      "email": "david@adsco.agency",
+      "isActive": true,
+      "displayOrder": 1
+    },
+    {
+      "id": "tm_2",
+      "name": "Elena Rostova",
+      "role": "Director of Technical & On-Page SEO",
+      "specialty": "Crawl Architecture & Core Web Vitals",
+      "bio": "Specializes in enterprise site migrations, log-file analysis, and structured data systems.",
+      "email": "elena@adsco.agency",
+      "isActive": true,
+      "displayOrder": 2
+    },
+    {
+      "id": "tm_3",
+      "name": "Julian Park",
+      "role": "Head of Paid Media",
+      "specialty": "Google Ads & Meta Performance",
+      "bio": "Manages multi-million-dollar annual search and social budgets with strict unit-economics discipline.",
+      "email": "julian@adsco.agency",
+      "isActive": true,
+      "displayOrder": 3
+    },
+    {
+      "id": "tm_4",
+      "name": "Hannah Lindqvist",
+      "role": "Creative & Conversion Lead",
+      "specialty": "Ad Creative & Landing Page CRO",
+      "bio": "Connects documentary brand storytelling with high-converting post-click experiences.",
+      "email": "hannah@adsco.agency",
+      "isActive": true,
+      "displayOrder": 4
+    }
+  ],
+  "supportTickets": [],
+  "activityLogs": [
+    {
+      "id": "log_9380dd1e4c97",
+      "actorEmail": "system@adsco.agency",
+      "actorRole": "system",
+      "action": "INITIALIZE_PLATFORM",
+      "targetType": "system",
+      "details": "ADSCO platform initialized with default services, portfolio, and sample workspace.",
+      "createdAt": "2026-12-10T15:49:20.331Z"
+    }
+  ],
+  "websiteSettings": {
+    "brandName": "ADSCO",
+    "tagline": "Your Vision. Our Strategy. Better Results.",
+    "heroHeading": "Grow Your Business With Smarter Digital Marketing.",
+    "heroSubheading": "ADSCO combines performance advertising, technical SEO, and conversion-focused creative into one accountable system engineered for measurable pipeline.",
+    "aboutIntro": "ADSCO — Advertising, Digital, Strategy, Creative & Optimization — is an international digital marketing agency built for organizations that demand clarity between marketing spend and commercial revenue.",
+    "missionStatement": "To replace opaque agency retainers with disciplined strategy, transparent attribution, and high-craft creative execution.",
+    "visionStatement": "To be the most trusted growth operating partner for ambitious B2B and consumer brands worldwide.",
+    "approachSummary": "Every engagement starts with technical integrity and attribution verification before scaling paid media or off-page authority.",
+    "contactEmail": "hello@adsco.agency",
+    "whatsappNumber": "+1 (415) 890-4420",
+    "businessAddress": "450 Lexington Avenue, Suite 1800, New York, NY 10017",
+    "socialLinks": {
+      "linkedin": "https://linkedin.com",
+      "instagram": "https://instagram.com",
+      "x": "https://x.com",
+      "youtube": "https://youtube.com"
+    },
+    "footerCopy": "ADSCO Digital Marketing Agency. All rights reserved.",
+    "companyStats": [
+      {
+        "label": "Managed Annual Ad Spend",
+        "value": "$42M+"
+      },
+      {
+        "label": "Client Retention Rate",
+        "value": "94%"
+      },
+      {
+        "label": "Avg. Organic Traffic Lift",
+        "value": "+168%"
+      },
+      {
+        "label": "Verified Campaigns Launched",
+        "value": "1,240+"
+      }
+    ]
+  },
+  "sponsoredAds": [
+    {
+      "id": "sad_ban_1",
+      "advertiserName": "Orion Ledger Systems",
+      "advertiserEmail": "growth@orionledger.example",
+      "companyName": "Orion Ledger",
+      "title": "Automated Treasury & B2B Expense Control",
+      "description": "Consolidate global vendor payouts and real-time multi-currency reconciliation.",
+      "imageUrl": "/src/assets/images/portfolio_fintech_launch_1796916788756.jpg",
+      "targetWebsiteUrl": "https://example.com/orion-ledger",
+      "placementType": "homepage_banner",
+      "cpcRate": 3.5,
+      "advanceAmount": 1200,
+      "remainingBalance": 1123,
+      "amountSpent": 77,
+      "impressions": 4210,
+      "clicks": 22,
+      "paymentReference": "ADV-SEED-901",
+      "status": "active",
+      "dataSource": "demo",
+      "createdAt": "2026-12-10T16:00:35.489Z"
+    },
+    {
+      "id": "sad_ban_2",
+      "advertiserName": "Kōn Botanical Studio",
+      "advertiserEmail": "studio@konbotanical.example",
+      "companyName": "Kōn Studio",
+      "title": "Architectural Botanical Care & Refills",
+      "description": "Cold-pressed formulations packaged in recyclable stoneware vessels.",
+      "imageUrl": "/src/assets/images/portfolio_luxury_retail_1796916788731.jpg",
+      "targetWebsiteUrl": "https://example.com/kon-studio",
+      "placementType": "homepage_banner",
+      "cpcRate": 2.8,
+      "advanceAmount": 900,
+      "remainingBalance": 849.6,
+      "amountSpent": 50.4,
+      "impressions": 3680,
+      "clicks": 18,
+      "paymentReference": "ADV-SEED-902",
+      "status": "active",
+      "dataSource": "demo",
+      "createdAt": "2026-12-10T16:00:35.489Z"
+    },
+    {
+      "id": "sad_ban_3",
+      "advertiserName": "Apex Infrastructure",
+      "advertiserEmail": "brand@apexinfra.example",
+      "companyName": "Apex Group",
+      "title": "Enterprise Brand Systems & Identity Kits",
+      "description": "End-to-end corporate design architecture for global industrial teams.",
+      "imageUrl": "/src/assets/images/portfolio_saas_enterprise_1796916789285.jpg",
+      "targetWebsiteUrl": "https://example.com/apex-systems",
+      "placementType": "homepage_banner",
+      "cpcRate": 2.4,
+      "advanceAmount": 800,
+      "remainingBalance": 764,
+      "amountSpent": 36,
+      "impressions": 2940,
+      "clicks": 15,
+      "paymentReference": "ADV-SEED-903",
+      "status": "active",
+      "dataSource": "demo",
+      "createdAt": "2026-12-10T16:00:35.489Z"
+    },
+    {
+      "id": "sad_ban_4",
+      "advertiserName": "Meridian Cloud Ops",
+      "advertiserEmail": "marketing@meridiancloud.example",
+      "companyName": "Meridian Cloud",
+      "title": "Zero-Downtime Database Migrations",
+      "description": "Migrate production PostgreSQL clusters across regions with instant rollback.",
+      "imageUrl": "/src/assets/images/banner_performance_ads_1796916788281.jpg",
+      "targetWebsiteUrl": "https://example.com/meridian-cloud",
+      "placementType": "homepage_banner",
+      "cpcRate": 2.1,
+      "advanceAmount": 650,
+      "remainingBalance": 620.6,
+      "amountSpent": 29.4,
+      "impressions": 2410,
+      "clicks": 14,
+      "paymentReference": "ADV-SEED-904",
+      "status": "active",
+      "dataSource": "demo",
+      "createdAt": "2026-12-10T16:00:35.489Z"
+    },
+    {
+      "id": "sad_ban_5",
+      "advertiserName": "Vanguard Mobility",
+      "advertiserEmail": "fleet@vanguard-sample.example",
+      "companyName": "Vanguard Fleet",
+      "title": "Commercial EV Fleet Route Telemetry",
+      "description": "Cut idle fleet energy waste up to 22% with live route diagnostics.",
+      "imageUrl": "/src/assets/images/hero_adsco_campaign_1796916788314.jpg",
+      "targetWebsiteUrl": "https://example.com/vanguard-fleet",
+      "placementType": "homepage_banner",
+      "cpcRate": 1.85,
+      "advanceAmount": 600,
+      "remainingBalance": 577.8,
+      "amountSpent": 22.2,
+      "impressions": 1980,
+      "clicks": 12,
+      "paymentReference": "ADV-SEED-905",
+      "status": "active",
+      "dataSource": "demo",
+      "createdAt": "2026-12-10T16:00:35.489Z"
+    },
+    {
+      "id": "sad_ban_6",
+      "advertiserName": "Northstar Advisory",
+      "advertiserEmail": "team@northstar-advisory.example",
+      "companyName": "Northstar Co.",
+      "title": "Quarterly Revenue & Tax Benchmarking",
+      "description": "CFO-grade financial forecasting built for fast-scaling SaaS founders.",
+      "imageUrl": "/src/assets/images/about_agency_team_1796916788245.jpg",
+      "targetWebsiteUrl": "https://example.com/northstar-advisory",
+      "placementType": "homepage_banner",
+      "cpcRate": 1.6,
+      "advanceAmount": 500,
+      "remainingBalance": 484,
+      "amountSpent": 16,
+      "impressions": 1740,
+      "clicks": 10,
+      "paymentReference": "ADV-SEED-906",
+      "status": "active",
+      "dataSource": "demo",
+      "createdAt": "2026-12-10T16:00:35.489Z"
+    },
+    {
+      "id": "sad_tile_1",
+      "advertiserName": "Solstice Type Foundry",
+      "advertiserEmail": "hello@solsticetype.example",
+      "companyName": "Solstice Type",
+      "title": "Geometric Display Fonts for Agencies",
+      "description": "Commercial web & print licensing.",
+      "imageUrl": "/src/assets/images/banner_performance_ads_1796916788281.jpg",
+      "targetWebsiteUrl": "https://example.com/solstice-type",
+      "placementType": "compact_tile",
+      "cpcRate": 0.75,
+      "advanceAmount": 200,
+      "remainingBalance": 185,
+      "amountSpent": 15,
+      "impressions": 1890,
+      "clicks": 20,
+      "paymentReference": "ADV-TILE-101",
+      "status": "active",
+      "dataSource": "demo",
+      "createdAt": "2026-12-10T16:00:35.489Z"
+    },
+    {
+      "id": "sad_tile_2",
+      "advertiserName": "Harbor Analytics",
+      "advertiserEmail": "sales@harboranalytics.example",
+      "companyName": "Harbor Data",
+      "title": "Cookieless Conversion Attribution",
+      "description": "First-party server tracking.",
+      "imageUrl": "/src/assets/images/portfolio_fintech_launch_1796916788756.jpg",
+      "targetWebsiteUrl": "https://example.com/harbor-data",
+      "placementType": "compact_tile",
+      "cpcRate": 0.6,
+      "advanceAmount": 150,
+      "remainingBalance": 141,
+      "amountSpent": 9,
+      "impressions": 1420,
+      "clicks": 15,
+      "paymentReference": "ADV-TILE-102",
+      "status": "active",
+      "dataSource": "demo",
+      "createdAt": "2026-12-10T16:00:35.489Z"
+    },
+    {
+      "id": "sad_tile_3",
+      "advertiserName": "Looma Packaging",
+      "advertiserEmail": "orders@loomapack.example",
+      "companyName": "Looma Pack",
+      "title": "Custom Kraft & Minimalist Boxes",
+      "description": "Low MOQ studio packaging.",
+      "imageUrl": "/src/assets/images/portfolio_luxury_retail_1796916788731.jpg",
+      "targetWebsiteUrl": "https://example.com/looma-pack",
+      "placementType": "compact_tile",
+      "cpcRate": 0.5,
+      "advanceAmount": 120,
+      "remainingBalance": 114,
+      "amountSpent": 6,
+      "impressions": 1120,
+      "clicks": 12,
+      "paymentReference": "ADV-TILE-103",
+      "status": "active",
+      "dataSource": "demo",
+      "createdAt": "2026-12-10T16:00:35.489Z"
+    },
+    {
+      "id": "sad_tile_4",
+      "advertiserName": "Forma Print Lab",
+      "advertiserEmail": "print@formalab.example",
+      "companyName": "Forma Lab",
+      "title": "Brand Books & Foil Stationery",
+      "description": "Same-week architectural print.",
+      "imageUrl": "/src/assets/images/portfolio_saas_enterprise_1796916789285.jpg",
+      "targetWebsiteUrl": "https://example.com/forma-lab",
+      "placementType": "compact_tile",
+      "cpcRate": 0.4,
+      "advanceAmount": 100,
+      "remainingBalance": 96,
+      "amountSpent": 4,
+      "impressions": 950,
+      "clicks": 10,
+      "paymentReference": "ADV-TILE-104",
+      "status": "active",
+      "dataSource": "demo",
+      "createdAt": "2026-12-10T16:00:35.489Z"
+    }
+  ]
+}
