@@ -24,6 +24,7 @@ import {
   listUsersFromSupabase,
   loadSiteBundleFromSupabase,
   saveSiteBundleToSupabase,
+  updateUserPasswordInSupabase,
   upsertBannerSlotInSupabase,
   upsertCampaignInSupabase,
 } from './server/supabaseMediaSync.ts';
@@ -933,6 +934,103 @@ async function startServer() {
     logActivity(adminUser.email, 'admin', 'ADMIN_LOGIN', 'Signed in to Owner Admin Portal.');
     saveDb(db);
     res.json({ token, user: sanitizeUser(adminUser) });
+  });
+
+  // Owner password recovery: strictly requires server-side ADMIN_PASSCODE (never open/unauthenticated).
+  app.post('/api/auth/admin-reset-password', async (req, res) => {
+    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+    if (!envPasscode) {
+      res.status(403).json({
+        error:
+          'Recovery passcode (ADMIN_PASSCODE) is not configured in server Secrets. Add ADMIN_PASSCODE in AI Studio Secrets first, then reset your password.',
+      });
+      return;
+    }
+    const { recoveryPasscode, email, newPassword } = req.body ?? {};
+    if (typeof recoveryPasscode !== 'string' || !safeCompareStrings(recoveryPasscode, envPasscode)) {
+      res.status(401).json({ error: 'Invalid recovery passcode (ADMIN_PASSCODE).' });
+      return;
+    }
+    if (!newPassword || String(newPassword).length < 8) {
+      res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+      return;
+    }
+    const db = getDb();
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const remoteUsers = await listUsersFromSupabase();
+      if (remoteUsers.ok) {
+        for (const ru of remoteUsers.users) {
+          if (!db.users.some((lu) => lu.id === ru.id || lu.email.toLowerCase() === ru.email.toLowerCase())) {
+            db.users.push(ru);
+          }
+        }
+      }
+    }
+    const normalizedEmail = email && isValidEmail(String(email)) ? String(email).trim().toLowerCase() : '';
+    const adminUser =
+      (normalizedEmail ? db.users.find((u) => u.role === 'admin' && u.email.toLowerCase() === normalizedEmail) : undefined) ||
+      db.users.find((u) => u.role === 'admin');
+    if (!adminUser) {
+      res.status(404).json({ error: 'Owner admin account not found.' });
+      return;
+    }
+    const { hash, salt } = hashPassword(String(newPassword));
+    adminUser.passwordHash = hash;
+    adminUser.passwordSalt = salt;
+    if (sb.configured && sb.client) {
+      const synced = await updateUserPasswordInSupabase(adminUser.id, hash, salt);
+      if (!synced.ok) {
+        res.status(502).json({ error: `Could not update password in Supabase: ${synced.error}` });
+        return;
+      }
+    }
+    logActivity(adminUser.email, 'admin', 'ADMIN_PASSWORD_RESET', 'Reset owner password using ADMIN_PASSCODE.');
+    saveDb(db);
+    const token = signSessionToken({ userId: adminUser.id, email: adminUser.email, role: 'admin' });
+    res.json({ token, user: sanitizeUser(adminUser), message: 'Admin password updated and synced successfully.' });
+  });
+
+  // Logged-in owner changes their own password anytime (requires currentPassword or ADMIN_PASSCODE).
+  app.post('/api/admin/change-password', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const { currentPassword, newPassword } = req.body ?? {};
+    if (!newPassword || String(newPassword).length < 8) {
+      res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+      return;
+    }
+    const db = getDb();
+    const adminUser = db.users.find((u) => u.id === req.session!.userId && u.role === 'admin');
+    if (!adminUser) {
+      res.status(404).json({ error: 'Owner admin account not found.' });
+      return;
+    }
+    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+    const matchesCurrent =
+      typeof currentPassword === 'string' &&
+      currentPassword.length > 0 &&
+      verifyPassword(currentPassword, adminUser.passwordHash, adminUser.passwordSalt);
+    const matchesEnv =
+      Boolean(envPasscode) &&
+      typeof currentPassword === 'string' &&
+      safeCompareStrings(currentPassword, envPasscode!);
+    if (!matchesCurrent && !matchesEnv) {
+      res.status(401).json({ error: 'Current password (or ADMIN_PASSCODE) is incorrect.' });
+      return;
+    }
+    const { hash, salt } = hashPassword(String(newPassword));
+    adminUser.passwordHash = hash;
+    adminUser.passwordSalt = salt;
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const synced = await updateUserPasswordInSupabase(adminUser.id, hash, salt);
+      if (!synced.ok) {
+        res.status(502).json({ error: `Could not update password in Supabase: ${synced.error}` });
+        return;
+      }
+    }
+    logActivity(adminUser.email, 'admin', 'ADMIN_PASSWORD_CHANGED', 'Owner updated admin portal password.');
+    saveDb(db);
+    res.json({ ok: true, message: 'Admin password updated successfully.' });
   });
 
   app.post('/api/auth/register', async (req, res) => {

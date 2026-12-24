@@ -101,6 +101,23 @@ export async function ensureUserInSupabase(
   return { ok: true, userId: user.id };
 }
 
+export async function updateUserPasswordInSupabase(
+  userId: string,
+  passwordHash: string,
+  passwordSalt: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const sb = getServerSupabaseClient();
+  if (!sb.configured || !sb.client) {
+    return { ok: false, error: sb.error || 'Supabase not configured.' };
+  }
+  const { error } = await sb.client
+    .from('users')
+    .update({ password_hash: passwordHash, password_salt: passwordSalt })
+    .eq('id', userId);
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
 // ---------------------------------------------------------------------------
 // MEDIA ASSETS (public.media_assets)
 // ---------------------------------------------------------------------------

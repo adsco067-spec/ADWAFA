@@ -36,7 +36,6 @@ import { useAuth } from '../lib/authContext';
 import { BrandLogo, DEFAULT_LOGO_ALT, DEFAULT_LOGO_HEIGHT, DEFAULT_LOGO_URL } from '../components/BrandLogo';
 import { ResilientImage } from '../components/ResilientImage';
 import { UpiPaymentPanel } from '../components/UpiPaymentPanel';
-import { SupabaseDiagnosticBanner } from '../components/SupabaseDiagnosticBanner';
 import { extractIndianMobile10, UPI_HANDLES } from '../lib/upi';
 import { formatInr, formatInrSmart, formatPerDay, getAdTimingInfo } from '../lib/formatters';
 import type {
@@ -133,6 +132,10 @@ export function AdwafaAdminPortal({ onNavigate, onPublicRefresh }: { onNavigate:
     mediaUrl: '',
     mediaType: 'video' as 'video' | 'image',
   });
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newAdminPassword, setNewAdminPassword] = useState('');
+  const [confirmAdminPassword, setConfirmAdminPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -473,6 +476,36 @@ export function AdwafaAdminPortal({ onNavigate, onPublicRefresh }: { onNavigate:
       await refreshAll();
     } else {
       setNotice(json.error || 'Could not save UPI settings.');
+    }
+  };
+
+  const changeAdminPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newAdminPassword.length < 8) {
+      setNotice('New admin password must be at least 8 characters long.');
+      return;
+    }
+    if (newAdminPassword !== confirmAdminPassword) {
+      setNotice('New password and confirm password do not match.');
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      const resp = await authFetch('/api/admin/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword: newAdminPassword }),
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (resp.ok) {
+        setCurrentPassword('');
+        setNewAdminPassword('');
+        setConfirmAdminPassword('');
+        setNotice('Admin password updated and saved to Supabase!');
+      } else {
+        setNotice(json.error || 'Could not update admin password.');
+      }
+    } finally {
+      setSavingPassword(false);
     }
   };
 
@@ -2062,7 +2095,6 @@ export function AdwafaAdminPortal({ onNavigate, onPublicRefresh }: { onNavigate:
               {tab === 'integrations' && (
                 <div className="space-y-4">
                   <h2 className="font-display text-2xl font-bold">External Credentials &amp; Security Status</h2>
-                  <SupabaseDiagnosticBanner variant="card" dismissible={false} />
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                     {[
                       { title: 'PostgreSQL / Supabase Database', configured: data.integrations.postgres.configured, msg: data.integrations.postgres.message, vars: data.integrations.postgres.envVars },
@@ -2083,6 +2115,54 @@ export function AdwafaAdminPortal({ onNavigate, onPublicRefresh }: { onNavigate:
                         </div>
                       </div>
                     ))}
+                  </div>
+                  <div className="bg-white border border-neutral-200 rounded-xl p-5 sm:p-6 space-y-4">
+                    <div>
+                      <h3 className="font-display text-lg font-bold text-[#0D0E12]">Owner Admin Password &amp; Recovery</h3>
+                      <p className="text-xs text-neutral-600 mt-1">
+                        Change your Admin Portal password anytime here — it saves directly to Supabase. For security, password protection cannot be disabled on a live site (otherwise anyone could edit banners, delete media, or replace your UPI QR code).
+                      </p>
+                      <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2">
+                        <strong>Backup if you ever forget it:</strong> Add <code className="font-mono-num">ADMIN_PASSCODE</code> in AI Studio Secrets (server-side only). You can then use <strong>Forgot password?</strong> on the <code className="font-mono-num">/admin</code> login screen to reset your password anytime.
+                      </p>
+                    </div>
+                    <form onSubmit={changeAdminPassword} className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <input
+                        required
+                        type="password"
+                        placeholder="Current Password (or ADMIN_PASSCODE)"
+                        value={currentPassword}
+                        onChange={(e) => setCurrentPassword(e.target.value)}
+                        className="px-3.5 py-2.5 rounded-lg border border-neutral-300"
+                      />
+                      <input
+                        required
+                        type="password"
+                        minLength={8}
+                        placeholder="New Password (min 8 chars)"
+                        value={newAdminPassword}
+                        onChange={(e) => setNewAdminPassword(e.target.value)}
+                        className="px-3.5 py-2.5 rounded-lg border border-neutral-300"
+                      />
+                      <input
+                        required
+                        type="password"
+                        minLength={8}
+                        placeholder="Confirm New Password"
+                        value={confirmAdminPassword}
+                        onChange={(e) => setConfirmAdminPassword(e.target.value)}
+                        className="px-3.5 py-2.5 rounded-lg border border-neutral-300"
+                      />
+                      <div className="sm:col-span-3">
+                        <button
+                          type="submit"
+                          disabled={savingPassword}
+                          className="px-5 py-2.5 rounded-lg bg-[#0D0E12] hover:bg-neutral-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          {savingPassword ? 'Updating Password...' : 'Update Admin Password'}
+                        </button>
+                      </div>
+                    </form>
                   </div>
                 </div>
               )}

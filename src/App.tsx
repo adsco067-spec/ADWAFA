@@ -6,7 +6,6 @@ import { BrandLogoProvider } from './components/BrandLogo';
 import { SponsoredReminderWidget } from './components/SponsoredReminderWidget';
 import { StickyAdBar } from './components/StickyAdBar';
 import { InterstitialAdModal } from './components/InterstitialAdModal';
-import { SupabaseDiagnosticBanner } from './components/SupabaseDiagnosticBanner';
 import { WhatsAppApplyButton } from './components/WhatsAppApplyButton';
 import { AdwafaHome } from './pages/AdwafaHome';
 import {
@@ -150,7 +149,6 @@ function AppRouter() {
         isAuthenticated={isAuthenticated}
         isAdmin={isAdmin}
       />
-      <SupabaseDiagnosticBanner />
       <div className="flex-1">{renderPublicPage()}</div>
       <Footer content={publicData.content} onNavigate={navigate} />
       <SponsoredReminderWidget ads={publicData.sponsoredReminderAds} />

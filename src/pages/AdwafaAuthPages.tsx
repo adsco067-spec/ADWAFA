@@ -16,6 +16,10 @@ export function AdwafaAuthPages({ mode, onNavigate }: AdwafaAuthPagesProps) {
   const [companyName, setCompanyName] = useState('');
   const [phone, setPhone] = useState('');
   const [adminNeedsBootstrap, setAdminNeedsBootstrap] = useState(false);
+  const [hasEnvPasscode, setHasEnvPasscode] = useState(false);
+  const [showReset, setShowReset] = useState(false);
+  const [recoveryPasscode, setRecoveryPasscode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -23,7 +27,10 @@ export function AdwafaAuthPages({ mode, onNavigate }: AdwafaAuthPagesProps) {
     if (mode === 'admin-login') {
       fetch('/api/auth/admin-status')
         .then((r) => r.json())
-        .then((j) => setAdminNeedsBootstrap(Boolean(j.needsBootstrap)))
+        .then((j) => {
+          setAdminNeedsBootstrap(Boolean(j.needsBootstrap));
+          setHasEnvPasscode(Boolean(j.hasEnvPasscode));
+        })
         .catch(() => {});
     }
   }, [mode]);
@@ -40,8 +47,13 @@ export function AdwafaAuthPages({ mode, onNavigate }: AdwafaAuthPagesProps) {
         endpoint = '/api/auth/register';
         payload = { email, password, fullName, companyName, phone };
       } else if (mode === 'admin-login') {
-        endpoint = adminNeedsBootstrap ? '/api/auth/bootstrap-admin' : '/api/auth/admin-login';
-        payload = adminNeedsBootstrap ? { email, fullName: fullName || 'Platform Owner', password } : { email, password };
+        if (showReset) {
+          endpoint = '/api/auth/admin-reset-password';
+          payload = { email, recoveryPasscode, newPassword };
+        } else {
+          endpoint = adminNeedsBootstrap ? '/api/auth/bootstrap-admin' : '/api/auth/admin-login';
+          payload = adminNeedsBootstrap ? { email, fullName: fullName || 'Platform Owner', password } : { email, password };
+        }
       }
 
       const resp = await fetch(endpoint, {
@@ -75,28 +87,40 @@ export function AdwafaAuthPages({ mode, onNavigate }: AdwafaAuthPagesProps) {
             {mode === 'admin-login' && (
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FF5A1F]">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                <span>{adminNeedsBootstrap ? 'First-Run Owner Setup' : 'Owner-Only Portal'}</span>
+                <span>
+                  {showReset
+                    ? 'Owner Password Recovery'
+                    : adminNeedsBootstrap
+                      ? 'First-Run Owner Setup'
+                      : 'Owner-Only Portal'}
+                </span>
               </div>
             )}
             <h1 className="font-display text-2xl font-bold">
               {mode === 'admin-login'
-                ? adminNeedsBootstrap
-                  ? 'Claim ADWAFA Owner Account'
-                  : 'Admin Portal Sign In'
+                ? showReset
+                  ? 'Reset Admin Password'
+                  : adminNeedsBootstrap
+                    ? 'Claim ADWAFA Owner Account'
+                    : 'Admin Portal Sign In'
                 : mode === 'register'
                   ? 'Create Advertiser Account'
                   : 'Advertiser Sign In'}
             </h1>
             <p className="text-xs text-neutral-400">
-              {mode === 'admin-login' && adminNeedsBootstrap
-                ? 'Set your private owner email and password once to lock the /admin portal.'
-                : mode === 'register'
-                  ? 'Launch banner, reminder, and video ad campaigns with INR billing.'
-                  : 'Access your campaign dashboard, analytics, and invoices.'}
+              {mode === 'admin-login' && showReset
+                ? hasEnvPasscode
+                  ? 'Enter your private ADMIN_PASSCODE from AI Studio Secrets to set a new owner password.'
+                  : 'To recover access safely, set ADMIN_PASSCODE in AI Studio Secrets (server-side only), then use it here to reset your password.'
+                : mode === 'admin-login' && adminNeedsBootstrap
+                  ? 'Set your private owner email and password once to lock the /admin portal.'
+                  : mode === 'register'
+                    ? 'Launch banner, reminder, and video ad campaigns with INR billing.'
+                    : 'Access your campaign dashboard, analytics, and invoices.'}
             </p>
           </div>
 
-          {(mode === 'register' || (mode === 'admin-login' && adminNeedsBootstrap)) && (
+          {(mode === 'register' || (mode === 'admin-login' && adminNeedsBootstrap && !showReset)) && (
             <input
               required
               placeholder="Full Name *"
@@ -124,23 +148,45 @@ export function AdwafaAuthPages({ mode, onNavigate }: AdwafaAuthPagesProps) {
           )}
 
           <input
-            required
+            required={!showReset}
             type="email"
-            placeholder="Email Address *"
+            placeholder={showReset ? 'Owner Email (optional)' : 'Email Address *'}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="w-full px-3.5 py-2.5 rounded-lg bg-[#0D0E12] border border-neutral-700 text-sm text-white focus:outline-none focus:border-[#FF5A1F]"
           />
 
-          <input
-            required
-            type="password"
-            minLength={mode === 'register' || adminNeedsBootstrap ? 8 : 1}
-            placeholder={mode === 'register' || adminNeedsBootstrap ? 'Password (min 8 chars) *' : 'Password *'}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-lg bg-[#0D0E12] border border-neutral-700 text-sm text-white focus:outline-none focus:border-[#FF5A1F]"
-          />
+          {mode === 'admin-login' && showReset ? (
+            <>
+              <input
+                required
+                type="password"
+                placeholder="Recovery Passcode (ADMIN_PASSCODE) *"
+                value={recoveryPasscode}
+                onChange={(e) => setRecoveryPasscode(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#0D0E12] border border-neutral-700 text-sm text-white focus:outline-none focus:border-[#FF5A1F]"
+              />
+              <input
+                required
+                type="password"
+                minLength={8}
+                placeholder="New Owner Password (min 8 chars) *"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#0D0E12] border border-neutral-700 text-sm text-white focus:outline-none focus:border-[#FF5A1F]"
+              />
+            </>
+          ) : (
+            <input
+              required
+              type="password"
+              minLength={mode === 'register' || adminNeedsBootstrap ? 8 : 1}
+              placeholder={mode === 'register' || adminNeedsBootstrap ? 'Password (min 8 chars) *' : 'Password *'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-lg bg-[#0D0E12] border border-neutral-700 text-sm text-white focus:outline-none focus:border-[#FF5A1F]"
+            />
+          )}
 
           {error && (
             <div className="p-3 rounded-lg bg-red-950/60 border border-red-800 text-xs text-red-200">
@@ -150,21 +196,23 @@ export function AdwafaAuthPages({ mode, onNavigate }: AdwafaAuthPagesProps) {
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || (showReset && !hasEnvPasscode)}
             className="w-full py-2.5 rounded-lg bg-[#FF5A1F] hover:bg-[#E04810] disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
           >
             {submitting
               ? 'Please wait...'
               : mode === 'admin-login'
-                ? adminNeedsBootstrap
-                  ? 'Create Owner Account'
-                  : 'Sign In to Admin'
+                ? showReset
+                  ? 'Reset Password & Sign In'
+                  : adminNeedsBootstrap
+                    ? 'Create Owner Account'
+                    : 'Sign In to Admin'
                 : mode === 'register'
                   ? 'Register Account'
                   : 'Sign In'}
           </button>
 
-          <div className="pt-2 border-t border-neutral-800 flex items-center justify-between text-xs text-neutral-400">
+          <div className="pt-2 border-t border-neutral-800 flex items-center justify-between gap-2 text-xs text-neutral-400">
             {mode === 'login' ? (
               <button type="button" onClick={() => onNavigate('/register')} className="hover:text-white cursor-pointer">
                 Need an advertiser account? Register
@@ -172,6 +220,17 @@ export function AdwafaAuthPages({ mode, onNavigate }: AdwafaAuthPagesProps) {
             ) : mode === 'register' ? (
               <button type="button" onClick={() => onNavigate('/login')} className="hover:text-white cursor-pointer">
                 Already registered? Sign In
+              </button>
+            ) : !adminNeedsBootstrap ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setShowReset((v) => !v);
+                }}
+                className="hover:text-white text-[#FF5A1F] cursor-pointer"
+              >
+                {showReset ? '← Back to Sign In' : 'Forgot password?'}
               </button>
             ) : (
               <button type="button" onClick={() => onNavigate('/')} className="hover:text-white cursor-pointer">
