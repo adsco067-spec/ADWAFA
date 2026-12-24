@@ -54,11 +54,22 @@ interface OverviewPayload {
     endDate?: string | null;
     daysLeft?: number | null;
   }>;
+  eligibleVideoBannerSlots?: number[];
   videoSchedule?: {
     activeCount: number;
+    maxSlots?: number;
+    availableSlots?: number;
+    isFull?: boolean;
     earliestEndDate: string | null;
     latestEndDate: string | null;
     earliestDaysLeft: number | null;
+    occupiedSlots?: Array<{
+      slot: number;
+      startDate: string;
+      endDate: string;
+      daysLeft: number | null;
+      ownedByMe: boolean;
+    }>;
   };
   pricing: AdPricingConfig;
   upiConfig: UpiPaymentConfig;
@@ -161,6 +172,15 @@ export function AdvertiserDashboard({ onNavigate, onPublicRefresh }: { onNavigat
       }
       if (!resp.ok || !json.asset) {
         setNotice({ type: 'err', msg: json.error || `Upload failed (HTTP ${resp.status}).` });
+      } else if (
+        form.format === 'main_banner' &&
+        json.asset.mediaType === 'video' &&
+        (data?.eligibleVideoBannerSlots?.length ?? 0) === 0
+      ) {
+        setNotice({
+          type: 'err',
+          msg: 'Video uploaded to your library, but Main Banner Video requires a paid Main Banner Image ad first (separate charges apply). You can use it in standard Video Ads (₹30/day) or book an Image Banner first.',
+        });
       } else {
         setForm((prev) => ({
           ...prev,
@@ -667,106 +687,176 @@ export function AdvertiserDashboard({ onNavigate, onPublicRefresh }: { onNavigat
                     </div>
                   </div>
 
-                  {form.format === 'video_ad' && pricing && (
-                    <div className="rounded-lg border border-orange-200 bg-orange-50/70 p-3 text-xs text-neutral-800 flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="font-semibold text-[#FF5A1F]">Video Ad Rate: </span>
-                        <span className="font-mono-num font-bold">{formatPerDay(pricing.video_ad.monthlyPrice)}</span>
-                        <span> ({formatInrSmart(pricing.video_ad.monthlyPrice)} / 30 days) or </span>
-                        <span className="font-mono-num font-bold">{formatInrSmart(pricing.video_ad.cpvPrice)} / view</span>
+                  {form.format === 'video_ad' && pricing && (() => {
+                    const vs = data.videoSchedule;
+                    const maxSlots = vs?.maxSlots ?? 3;
+                    const activeCount = vs?.activeCount ?? 0;
+                    const openSlots = vs?.availableSlots ?? Math.max(0, maxSlots - activeCount);
+                    const isFull = Boolean(vs?.isFull ?? activeCount >= maxSlots);
+                    return (
+                      <div className={`rounded-lg border p-3.5 text-xs text-neutral-800 space-y-2 ${isFull ? 'border-amber-300 bg-amber-50' : 'border-orange-200 bg-orange-50/70'}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="font-semibold text-[#FF5A1F]">Large Video Ad Rate (3 Slots): </span>
+                            <span className="font-mono-num font-bold">{formatPerDay(pricing.video_ad.monthlyPrice)}</span>
+                            <span> ({formatInrSmart(pricing.video_ad.monthlyPrice)} / 30 days) or </span>
+                            <span className="font-mono-num font-bold">{formatInrSmart(pricing.video_ad.cpvPrice)} / view</span>
+                          </div>
+                          <div className={`font-mono-num text-[11px] font-semibold ${isFull ? 'text-amber-900' : 'text-emerald-800'}`}>
+                            {isFull && vs?.earliestEndDate
+                              ? `${maxSlots}/${maxSlots} full · next opens after ${formatShortDate(vs.earliestEndDate)} (${vs.earliestDaysLeft ?? 0}d left)`
+                              : `${activeCount}/${maxSlots} live · ${openSlots} slot${openSlots === 1 ? '' : 's'} open now`}
+                          </div>
+                        </div>
+                        {vs?.occupiedSlots && vs.occupiedSlots.length > 0 && (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                            {Array.from({ length: maxSlots }).map((_, idx) => {
+                              const occ = vs.occupiedSlots?.[idx];
+                              return (
+                                <div
+                                  key={idx}
+                                  className={`rounded-md border px-2.5 py-1.5 font-mono-num text-[11px] ${
+                                    occ
+                                      ? occ.ownedByMe
+                                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                        : 'bg-white border-amber-200 text-amber-900'
+                                      : 'bg-white border-dashed border-neutral-300 text-emerald-700'
+                                  }`}
+                                >
+                                  {occ
+                                    ? `Slot #${idx + 1}: ${occ.ownedByMe ? 'Yours · ' : 'Booked · '}ends ${formatShortDate(occ.endDate)} (${occ.daysLeft}d)`
+                                    : `Slot #${idx + 1}: Open now`}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                      <div className="font-mono-num text-[11px] font-semibold">
-                        {data.videoSchedule && data.videoSchedule.activeCount > 0 && data.videoSchedule.earliestEndDate
-                          ? `${data.videoSchedule.activeCount} live · next slot ends ${formatShortDate(data.videoSchedule.earliestEndDate)} (${data.videoSchedule.earliestDaysLeft ?? 0}d left)`
-                          : 'Available now — start immediately'}
-                      </div>
-                    </div>
-                  )}
+                    );
+                  })()}
 
-                  {form.format === 'main_banner' && pricing && (
-                    <div className="space-y-3">
-                      <div>
-                        <label className="block text-xs font-semibold mb-1.5">Main Banner Media Type *</label>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setForm((prev) => ({
-                                ...prev,
-                                mediaType: 'image',
-                                budget:
-                                  prev.pricingModel === 'monthly'
-                                    ? String(pricing.main_banner.monthlyPrice)
-                                    : prev.budget,
-                              }))
-                            }
-                            className={`p-3 rounded-xl border text-left text-xs cursor-pointer transition-colors ${
-                              form.mediaType !== 'video'
-                                ? 'border-[#FF5A1F] bg-orange-50/70'
-                                : 'border-neutral-300 bg-white'
-                            }`}
-                          >
-                            <div className="font-bold text-[#0D0E12]">Image Banner</div>
-                            <div className="font-mono-num text-neutral-600 mt-0.5">
-                              {formatInrSmart(pricing.main_banner.monthlyPrice)}/mo · {formatInrSmart(pricing.main_banner.cpcPrice)} CPC
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setForm((prev) => ({
-                                ...prev,
-                                mediaType: 'video',
-                                budget:
-                                  prev.pricingModel === 'monthly'
-                                    ? String(pricing.main_banner.videoMonthlyPrice ?? 1800)
-                                    : prev.budget,
-                              }))
-                            }
-                            className={`p-3 rounded-xl border text-left text-xs cursor-pointer transition-colors ${
-                              form.mediaType === 'video'
-                                ? 'border-[#FF5A1F] bg-orange-50/70'
-                                : 'border-neutral-300 bg-white'
-                            }`}
-                          >
-                            <div className="font-bold text-[#0D0E12] flex items-center justify-between gap-2">
-                              <span>Video Banner (Autoplay)</span>
-                              <span className="font-mono-num text-[#FF5A1F]">
-                                {formatPerDay(pricing.main_banner.videoMonthlyPrice ?? 1800)}
-                              </span>
-                            </div>
-                            <div className="font-mono-num text-neutral-600 mt-0.5">
-                              {formatInrSmart(pricing.main_banner.videoMonthlyPrice ?? 1800)}/mo · {formatInrSmart(pricing.main_banner.videoCpcPrice ?? 5)} CPC (vs {formatPerDay(pricing.video_ad.monthlyPrice)} standard video)
-                            </div>
-                          </button>
+                  {form.format === 'main_banner' && pricing && (() => {
+                    const eligibleVideoSlots = data.eligibleVideoBannerSlots || [];
+                    const canAddVideoAddon = eligibleVideoSlots.length > 0;
+                    return (
+                      <div className="space-y-3">
+                        <div>
+                          <label className="block text-xs font-semibold mb-1.5">Main Banner Media Type *</label>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setForm((prev) => ({
+                                  ...prev,
+                                  mediaType: 'image',
+                                  budget:
+                                    prev.pricingModel === 'monthly'
+                                      ? String(pricing.main_banner.monthlyPrice)
+                                      : prev.budget,
+                                }))
+                              }
+                              className={`p-3 rounded-xl border text-left text-xs cursor-pointer transition-colors ${
+                                form.mediaType !== 'video'
+                                  ? 'border-[#FF5A1F] bg-orange-50/70'
+                                  : 'border-neutral-300 bg-white'
+                              }`}
+                            >
+                              <div className="font-bold text-[#0D0E12]">Image Banner</div>
+                              <div className="font-mono-num text-neutral-600 mt-0.5">
+                                {formatInrSmart(pricing.main_banner.monthlyPrice)}/mo · {formatInrSmart(pricing.main_banner.cpcPrice)} CPC
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!canAddVideoAddon}
+                              onClick={() => {
+                                if (!canAddVideoAddon) return;
+                                setForm((prev) => ({
+                                  ...prev,
+                                  mediaType: 'video',
+                                  slotNumber: eligibleVideoSlots.includes(Number(prev.slotNumber))
+                                    ? prev.slotNumber
+                                    : String(eligibleVideoSlots[0]),
+                                  budget:
+                                    prev.pricingModel === 'monthly'
+                                      ? String(pricing.main_banner.videoMonthlyPrice ?? 1800)
+                                      : prev.budget,
+                                }));
+                              }}
+                              className={`p-3 rounded-xl border text-left text-xs transition-colors ${
+                                !canAddVideoAddon
+                                  ? 'border-neutral-200 bg-neutral-100 text-neutral-400 cursor-not-allowed opacity-75'
+                                  : form.mediaType === 'video'
+                                    ? 'border-[#FF5A1F] bg-orange-50/70 cursor-pointer'
+                                    : 'border-neutral-300 bg-white cursor-pointer'
+                              }`}
+                            >
+                              <div className={`font-bold flex items-center justify-between gap-2 ${canAddVideoAddon ? 'text-[#0D0E12]' : 'text-neutral-500'}`}>
+                                <span>Video Banner (Add-On)</span>
+                                <span className={`font-mono-num ${canAddVideoAddon ? 'text-[#FF5A1F]' : 'text-neutral-400'}`}>
+                                  {formatPerDay(pricing.main_banner.videoMonthlyPrice ?? 1800)}
+                                </span>
+                              </div>
+                              <div className="font-mono-num text-neutral-500 mt-0.5">
+                                Separate charge: {formatInrSmart(pricing.main_banner.videoMonthlyPrice ?? 1800)}/mo · {formatInrSmart(pricing.main_banner.videoCpcPrice ?? 5)} CPC
+                              </div>
+                            </button>
+                          </div>
+                          {!canAddVideoAddon ? (
+                            <p className="mt-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                              Video Banner is unlocked only after you place and pay for a <strong>Main Banner Image</strong> ad. Both image and video carry separate charges.
+                            </p>
+                          ) : (
+                            <p className="mt-2 text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                              Eligible for Video Add-On on your image banner slot(s): <strong>#{eligibleVideoSlots.join(', #')}</strong> (charged separately at {formatPerDay(pricing.main_banner.videoMonthlyPrice ?? 1800)}).
+                            </p>
+                          )}
+                        </div>
+                        <label className="block text-xs font-semibold mb-1.5">
+                          {form.mediaType === 'video' ? 'Select Your Booked Image Slot for Video Add-On' : 'Preferred Homepage Slide Slot (1–6)'}
+                        </label>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                          {data.slots.map((s) => {
+                            const disabledForVideo = form.mediaType === 'video' && !eligibleVideoSlots.includes(s.slotNumber);
+                            return (
+                              <button
+                                key={s.slotNumber}
+                                type="button"
+                                disabled={disabledForVideo}
+                                onClick={() => setForm({ ...form, slotNumber: String(s.slotNumber) })}
+                                className={`py-2 px-3 rounded-lg border text-left text-xs font-mono-num ${
+                                  disabledForVideo
+                                    ? 'border-neutral-200 bg-neutral-100 text-neutral-400 cursor-not-allowed opacity-60'
+                                    : form.slotNumber === String(s.slotNumber)
+                                      ? 'bg-[#FF5A1F] border-[#FF5A1F] text-white cursor-pointer'
+                                      : s.occupied
+                                        ? 'border-amber-300 bg-amber-50/60 text-neutral-900 cursor-pointer'
+                                        : 'border-neutral-300 bg-white cursor-pointer'
+                                }`}
+                              >
+                                <div className="font-semibold">Slot #{s.slotNumber}</div>
+                                <div className={`text-[10px] mt-0.5 ${
+                                  disabledForVideo
+                                    ? 'text-neutral-400'
+                                    : form.slotNumber === String(s.slotNumber)
+                                      ? 'text-white/90'
+                                      : s.occupied
+                                        ? 'text-amber-800'
+                                        : 'text-emerald-700'
+                                }`}>
+                                  {eligibleVideoSlots.includes(s.slotNumber) && form.mediaType === 'video'
+                                    ? 'Your Slot'
+                                    : s.occupied && s.endDate
+                                      ? `Till ${formatShortDate(s.endDate).replace(/\s+\d{4}$/, '')} (${s.daysLeft ?? 0}d)`
+                                      : 'Available'}
+                                </div>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
-                      <label className="block text-xs font-semibold mb-1.5">Preferred Homepage Slide Slot (1–6)</label>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                        {data.slots.map((s) => (
-                          <button
-                            key={s.slotNumber}
-                            type="button"
-                            onClick={() => setForm({ ...form, slotNumber: String(s.slotNumber) })}
-                            className={`py-2 px-3 rounded-lg border text-left text-xs font-mono-num cursor-pointer ${
-                              form.slotNumber === String(s.slotNumber)
-                                ? 'bg-[#FF5A1F] border-[#FF5A1F] text-white'
-                                : s.occupied
-                                  ? 'border-amber-300 bg-amber-50/60 text-neutral-900'
-                                  : 'border-neutral-300 bg-white'
-                            }`}
-                          >
-                            <div className="font-semibold">Slot #{s.slotNumber}</div>
-                            <div className={`text-[10px] mt-0.5 ${form.slotNumber === String(s.slotNumber) ? 'text-white/90' : s.occupied ? 'text-amber-800' : 'text-emerald-700'}`}>
-                              {s.occupied && s.endDate
-                                ? `Till ${formatShortDate(s.endDate).replace(/\s+\d{4}$/, '')} (${s.daysLeft ?? 0}d)`
-                                : 'Available'}
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   {form.format === 'sponsored_reminder' && (
                     <div className="grid grid-cols-2 gap-4">
@@ -830,8 +920,16 @@ export function AdvertiserDashboard({ onNavigate, onPublicRefresh }: { onNavigat
                     </label>
                   </div>
 
-                  <button type="submit" disabled={creating} className="px-6 py-3 rounded-lg bg-[#FF5A1F] text-white text-sm font-semibold cursor-pointer">
-                    {creating ? 'Creating...' : 'Create Campaign & Proceed to Payment'}
+                  <button
+                    type="submit"
+                    disabled={creating || (form.format === 'video_ad' && Boolean(data.videoSchedule?.isFull))}
+                    className="px-6 py-3 rounded-lg bg-[#FF5A1F] text-white text-sm font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {form.format === 'video_ad' && data.videoSchedule?.isFull
+                      ? 'All 3 Video Ad Slots Occupied'
+                      : creating
+                        ? 'Creating...'
+                        : 'Create Campaign & Proceed to Payment'}
                   </button>
                 </form>
               )}

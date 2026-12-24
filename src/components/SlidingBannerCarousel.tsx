@@ -6,8 +6,15 @@ import { VideoAdPlayer } from './VideoAdPlayer';
 import { formatInrSmart, getAdTimingInfo, toSafeHttpUrl, trackAdEvent } from '../lib/formatters';
 
 interface SlidingBannerCarouselProps {
-  slots: Array<MainBannerSlot & { campaign: Campaign | null }>;
+  slots: Array<MainBannerSlot & { campaign: Campaign | null; pairedVideoCampaign?: Campaign | null }>;
   onNavigate: (path: string) => void;
+}
+
+interface CarouselSlide {
+  key: string;
+  slot: MainBannerSlot & { campaign: Campaign | null; pairedVideoCampaign?: Campaign | null };
+  campaign: Campaign | null;
+  isPairedVideo: boolean;
 }
 
 export function SlidingBannerCarousel({ slots, onNavigate }: SlidingBannerCarouselProps) {
@@ -15,8 +22,29 @@ export function SlidingBannerCarousel({ slots, onNavigate }: SlidingBannerCarous
   const [paused, setPaused] = useState(false);
   const impressedRef = useRef<Set<string>>(new Set());
 
-  const totalSlides = Math.max(1, slots.length);
-  const currentSlot = slots[activeIndex % totalSlides];
+  const slides: CarouselSlide[] = [];
+  const slotFirstSlideIndex = new Map<number, number>();
+  for (const slot of slots) {
+    slotFirstSlideIndex.set(slot.slotNumber, slides.length);
+    slides.push({
+      key: `slot-${slot.slotNumber}-main`,
+      slot,
+      campaign: slot.campaign,
+      isPairedVideo: false,
+    });
+    if (slot.pairedVideoCampaign) {
+      slides.push({
+        key: `slot-${slot.slotNumber}-video-${slot.pairedVideoCampaign.id}`,
+        slot,
+        campaign: slot.pairedVideoCampaign,
+        isPairedVideo: true,
+      });
+    }
+  }
+
+  const totalSlides = Math.max(1, slides.length);
+  const currentSlide = slides[activeIndex % totalSlides];
+  const activeSlotNumber = currentSlide?.slot.slotNumber;
 
   useEffect(() => {
     if (paused || totalSlides <= 1) return;
@@ -27,14 +55,14 @@ export function SlidingBannerCarousel({ slots, onNavigate }: SlidingBannerCarous
   }, [paused, totalSlides]);
 
   useEffect(() => {
-    const camp = currentSlot?.campaign;
+    const camp = currentSlide?.campaign;
     if (camp && !impressedRef.current.has(camp.id)) {
       impressedRef.current.add(camp.id);
       trackAdEvent(camp.id, 'impression');
     }
-  }, [currentSlot]);
+  }, [currentSlide]);
 
-  if (!currentSlot) return null;
+  if (!currentSlide) return null;
 
   return (
     <section
@@ -54,8 +82,7 @@ export function SlidingBannerCarousel({ slots, onNavigate }: SlidingBannerCarous
             className="flex transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
             style={{ transform: `translateX(-${(activeIndex % totalSlides) * 100}%)` }}
           >
-            {slots.map((slot) => {
-              const camp = slot.campaign;
+            {slides.map(({ key, slot, campaign: camp, isPairedVideo }) => {
               const isPaidAd = Boolean(camp);
               const heading = camp ? camp.title : slot.fallbackHeading;
               const description = camp ? camp.description : slot.fallbackDescription;
@@ -66,18 +93,20 @@ export function SlidingBannerCarousel({ slots, onNavigate }: SlidingBannerCarous
               const fallbackLink = (slot.fallbackCtaPath || '/banner-ads').trim();
               const isExternalFallback = /^https?:\/\//i.test(fallbackLink);
               const kicker = camp
-                ? `Slide Slot 0${slot.slotNumber} · Sponsored · ${camp.companyName}`
+                ? isPairedVideo
+                  ? `Slide Slot 0${slot.slotNumber} · Video Add-On · ${camp.companyName}`
+                  : `Slide Slot 0${slot.slotNumber} · Sponsored · ${camp.companyName}`
                 : slot.fallbackTag;
               const pricingNote = camp
                 ? camp.pricingModel === 'monthly'
-                  ? 'Monthly Featured Slot'
+                  ? isPairedVideo ? 'Video Add-On Slot' : 'Monthly Featured Slot'
                   : `${formatInrSmart(camp.unitRate)} / Verified Click`
                 : '6 Independent Slide Slots';
               const timing = camp ? getAdTimingInfo(camp.endDate) : null;
 
               return (
                 <div
-                  key={slot.slotNumber}
+                  key={key}
                   className="w-full shrink-0 grid grid-cols-1 lg:grid-cols-12 items-stretch min-h-[340px] sm:min-h-[390px]"
                 >
                   <div className="lg:col-span-6 p-6 sm:p-10 lg:p-12 flex flex-col justify-between gap-6">
@@ -170,7 +199,7 @@ export function SlidingBannerCarousel({ slots, onNavigate }: SlidingBannerCarous
                     <div className="absolute inset-0 bg-gradient-to-r from-[#14161D]/85 via-[#14161D]/25 to-transparent pointer-events-none lg:block hidden" />
                     <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/60 to-transparent pointer-events-none" />
                     <div className="absolute bottom-4 right-4 px-2.5 py-1 rounded-md bg-black/70 backdrop-blur-sm border border-white/10 text-white text-[11px] font-mono-num">
-                      Slot 0{slot.slotNumber} / 06
+                      Slot 0{slot.slotNumber} / 06{isPairedVideo ? ' · Video' : ''}
                     </div>
                   </div>
                 </div>
@@ -200,30 +229,31 @@ export function SlidingBannerCarousel({ slots, onNavigate }: SlidingBannerCarous
         {/* 6 Independent Slot Selector Tabs */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
           <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 flex-1 min-w-0">
-            {slots.map((slot, idx) => {
-              const isActive = idx === activeIndex % totalSlides;
+            {slots.map((slot) => {
+              const isActive = slot.slotNumber === activeSlotNumber;
               const isSponsored = Boolean(slot.campaign);
+              const targetIdx = slotFirstSlideIndex.get(slot.slotNumber) ?? 0;
               return (
-                  <button
-                    key={slot.slotNumber}
-                    type="button"
-                    onClick={() => setActiveIndex(idx)}
-                    className={`px-3 py-2.5 rounded-xl text-left border transition-all duration-150 cursor-pointer min-w-0 ${
-                      isActive
-                        ? 'bg-[#FF5A1F] border-[#FF5A1F] text-white shadow-lg shadow-[#FF5A1F]/25'
-                        : 'bg-[#16181F]/90 border-white/10 text-neutral-300 hover:border-white/25 hover:bg-[#1B1E27]'
-                    }`}
-                  >
-                    <div className="font-mono-num text-[11px] font-semibold">
-                      Slide 0{slot.slotNumber}
-                    </div>
-                    <div className={`text-[11px] truncate ${isActive ? 'text-white/90' : 'text-neutral-500'}`}>
-                      {isSponsored ? slot.campaign!.companyName : 'Available'}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+                <button
+                  key={slot.slotNumber}
+                  type="button"
+                  onClick={() => setActiveIndex(targetIdx)}
+                  className={`px-3 py-2.5 rounded-xl text-left border transition-all duration-150 cursor-pointer min-w-0 ${
+                    isActive
+                      ? 'bg-[#FF5A1F] border-[#FF5A1F] text-white shadow-lg shadow-[#FF5A1F]/25'
+                      : 'bg-[#16181F]/90 border-white/10 text-neutral-300 hover:border-white/25 hover:bg-[#1B1E27]'
+                  }`}
+                >
+                  <div className="font-mono-num text-[11px] font-semibold">
+                    Slide 0{slot.slotNumber}{slot.pairedVideoCampaign ? ' + Vid' : ''}
+                  </div>
+                  <div className={`text-[11px] truncate ${isActive ? 'text-white/90' : 'text-neutral-500'}`}>
+                    {isSponsored ? slot.campaign!.companyName : 'Available'}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
           <button
             type="button"
             onClick={() => setPaused((p) => !p)}

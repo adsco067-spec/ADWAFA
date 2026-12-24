@@ -227,6 +227,7 @@ export interface MediaAsset {
   ownerId: string;
   fileName: string;
   fileUrl: string;
+  storagePath?: string;
   mediaType: 'image' | 'video';
   sizeBytes: number;
   storageProvider: 'local_disk' | 'cloud_storage';
@@ -315,7 +316,7 @@ export interface PublicSiteData {
   content: SiteContent;
   pricing: AdPricingConfig;
   upiConfig: UpiPaymentConfig;
-  mainBannerSlots: Array<MainBannerSlot & { campaign: Campaign | null }>;
+  mainBannerSlots: Array<MainBannerSlot & { campaign: Campaign | null; pairedVideoCampaign?: Campaign | null }>;
   smallBannerAds: Campaign[];
   nativeAds: Campaign[];
   stickyAds: Campaign[];

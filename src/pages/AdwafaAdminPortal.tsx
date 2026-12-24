@@ -118,6 +118,8 @@ export function AdwafaAdminPortal({ onNavigate, onPublicRefresh }: { onNavigate:
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadingQr, setUploadingQr] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [mediaTitle, setMediaTitle] = useState('');
   const [uploadingSlot, setUploadingSlot] = useState<number | null>(null);
   const [savingSlot, setSavingSlot] = useState<number | null>(null);
   const [slotDrafts, setSlotDrafts] = useState<Record<number, MainBannerSlot>>({});
@@ -175,47 +177,73 @@ export function AdwafaAdminPortal({ onNavigate, onPublicRefresh }: { onNavigate:
     URL.revokeObjectURL(url);
   };
 
-  const uploadMediaFile = async (
-    file: File
+  const uploadMediaFile = (
+    file: File,
+    title?: string
   ): Promise<{ asset?: MediaAsset; error?: string }> => {
     const isVideo = file.type.startsWith('video/') || /\.(mp4|m4v|webm|mov|ogv|mkv)$/i.test(file.name);
     const maxBytes = isVideo ? 50 * 1024 * 1024 : 10 * 1024 * 1024;
     if (file.size > maxBytes) {
-      return {
+      return Promise.resolve({
         error: isVideo
           ? 'Video size must be 50 MB or less. Please compress the video and try again.'
           : 'Image size must be 10 MB or less.',
+      });
+    }
+    return new Promise((resolve) => {
+      setUploadProgress(0);
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/upload-binary');
+      if (token) {
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      }
+      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+      xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+      if (title && title.trim()) {
+        xhr.setRequestHeader('X-Media-Title', encodeURIComponent(title.trim()));
+      }
+      xhr.upload.onprogress = (evt) => {
+        if (evt.lengthComputable && evt.total > 0) {
+          setUploadProgress(Math.min(99, Math.round((evt.loaded / evt.total) * 100)));
+        }
       };
-    }
-    const resp = await authFetch('/api/upload-binary', {
-      method: 'POST',
-      headers: {
-        'Content-Type': file.type || 'application/octet-stream',
-        'X-File-Name': encodeURIComponent(file.name),
-      },
-      body: file,
+      xhr.onload = () => {
+        setUploadProgress(100);
+        let json: { asset?: MediaAsset; error?: string } = {};
+        try {
+          json = JSON.parse(xhr.responseText);
+        } catch {
+          json = { error: `Upload failed (HTTP ${xhr.status}).` };
+        }
+        if (xhr.status < 200 || xhr.status >= 300 || !json.asset) {
+          setUploadProgress(null);
+          resolve({ error: json.error || `Upload failed (HTTP ${xhr.status}).` });
+          return;
+        }
+        setTimeout(() => setUploadProgress(null), 600);
+        resolve({ asset: json.asset });
+      };
+      xhr.onerror = () => {
+        setUploadProgress(null);
+        resolve({ error: 'Network error during upload. Please try again.' });
+      };
+      xhr.send(file);
     });
-    const text = await resp.text();
-    let json: { asset?: MediaAsset; error?: string } = {};
-    try {
-      json = JSON.parse(text);
-    } catch {
-      json = { error: `Upload failed (HTTP ${resp.status}).` };
-    }
-    if (!resp.ok || !json.asset) {
-      return { error: json.error || `Upload failed (HTTP ${resp.status}).` };
-    }
-    return { asset: json.asset };
   };
 
   const handleMediaUpload = async (file: File | undefined) => {
     if (!file) return;
     setUploadingMedia(true);
     try {
-      const { asset, error } = await uploadMediaFile(file);
+      const { asset, error } = await uploadMediaFile(file, mediaTitle);
       if (asset) {
+        setMediaTitle('');
         setData((prev) => (prev ? { ...prev, mediaAssets: [asset, ...prev.mediaAssets] } : prev));
-        setNotice(`Uploaded ${asset.fileName} (${(asset.sizeBytes / (1024 * 1024)).toFixed(2)} MB) -> ${asset.fileUrl}`);
+        setNotice(
+          `Uploaded "${asset.fileName}" (${(asset.sizeBytes / (1024 * 1024)).toFixed(2)} MB) to ${
+            asset.storageProvider === 'cloud_storage' ? 'Supabase Storage (adwafa-media)' : 'local disk'
+          }.`
+        );
       } else {
         setNotice(error || 'Upload failed.');
       }
@@ -819,9 +847,23 @@ export function AdwafaAdminPortal({ onNavigate, onPublicRefresh }: { onNavigate:
                                         : draft.fallbackMediaType || 'image',
                                     });
                                   }}
-                                  placeholder="/uploads/... or https://..."
+                                  placeholder="https://... (Supabase Storage URL)"
                                   className="flex-1 min-w-[180px] px-3 py-2 rounded-lg border border-neutral-300 font-mono-num"
                                 />
+                                {uploadingSlot === slot.slotNumber && uploadProgress !== null && (
+                                  <div className="w-full space-y-1">
+                                    <div className="flex justify-between text-[11px] font-medium text-neutral-600">
+                                      <span>Uploading to Supabase Storage...</span>
+                                      <span className="font-mono-num">{uploadProgress}%</span>
+                                    </div>
+                                    <div className="h-1.5 w-full bg-neutral-200 rounded-full overflow-hidden">
+                                      <div
+                                        className="h-full bg-[#FF5A1F] transition-all duration-150"
+                                        style={{ width: `${uploadProgress}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                )}
                                 <label
                                   className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-300 font-semibold whitespace-nowrap ${
                                     busyUpload ? 'opacity-60 cursor-wait' : 'hover:bg-neutral-50 cursor-pointer'
@@ -1003,6 +1045,20 @@ export function AdwafaAdminPortal({ onNavigate, onPublicRefresh }: { onNavigate:
                         </select>
                       )}
                     </div>
+                    {uploadingOwnerVid && uploadProgress !== null && (
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[11px] font-medium text-neutral-600">
+                          <span>Uploading to Supabase Storage...</span>
+                          <span className="font-mono-num">{uploadProgress}%</span>
+                        </div>
+                        <div className="h-1.5 w-full bg-neutral-200 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-[#FF5A1F] transition-all duration-150"
+                            style={{ width: `${uploadProgress}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
                     <button
                       type="button"
                       disabled={savingOwnerVid || uploadingOwnerVid}
@@ -1636,33 +1692,56 @@ export function AdwafaAdminPortal({ onNavigate, onPublicRefresh }: { onNavigate:
                     <div>
                       <h2 className="font-display text-2xl font-bold">Media Library (Images &amp; Videos)</h2>
                       <p className="text-xs text-neutral-500 mt-1">
-                        Supports PNG, JPG, WebP, GIF (max 10 MB) and MP4, WebM, MOV, M4V, OGV videos (max 50 MB).
+                        Permanent uploads saved to Supabase Storage (<span className="font-mono-num">adwafa-media</span> bucket). PNG, JPG, WebP, GIF (max 10 MB) and MP4, WebM, MOV, M4V, OGV (max 50 MB).
                       </p>
                     </div>
-                    <label
-                      className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#FF5A1F] hover:bg-[#E04810] text-white text-xs font-semibold ${
-                        uploadingMedia ? 'opacity-60 cursor-wait' : 'cursor-pointer'
-                      }`}
-                    >
-                      <Upload className="w-4 h-4" />
-                      {uploadingMedia ? 'Uploading Media...' : 'Upload Image / Video'}
+                    <div className="flex flex-wrap items-center gap-2">
                       <input
-                        type="file"
-                        accept="image/*,video/*,.mp4,.webm,.mov,.m4v,.ogv"
-                        className="hidden"
-                        disabled={uploadingMedia}
-                        onChange={(e) => {
-                          const picked = e.target.files?.[0];
-                          e.target.value = '';
-                          handleMediaUpload(picked);
-                        }}
+                        type="text"
+                        value={mediaTitle}
+                        onChange={(e) => setMediaTitle(e.target.value)}
+                        placeholder="Optional title (e.g. Diwali Banner)"
+                        className="px-3 py-2 rounded-lg border border-neutral-300 bg-white text-xs w-56"
                       />
-                    </label>
+                      <label
+                        className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#FF5A1F] hover:bg-[#E04810] text-white text-xs font-semibold ${
+                          uploadingMedia ? 'opacity-60 cursor-wait' : 'cursor-pointer'
+                        }`}
+                      >
+                        <Upload className="w-4 h-4" />
+                        {uploadingMedia ? `Uploading ${uploadProgress ?? 0}%` : 'Upload Image / Video'}
+                        <input
+                          type="file"
+                          accept="image/*,video/*,.mp4,.webm,.mov,.m4v,.ogv"
+                          className="hidden"
+                          disabled={uploadingMedia}
+                          onChange={(e) => {
+                            const picked = e.target.files?.[0];
+                            e.target.value = '';
+                            handleMediaUpload(picked);
+                          }}
+                        />
+                      </label>
+                    </div>
                   </div>
+                  {uploadingMedia && uploadProgress !== null && (
+                    <div className="bg-white border border-neutral-200 rounded-xl p-4 space-y-1.5 text-xs">
+                      <div className="flex justify-between font-medium text-neutral-700">
+                        <span>Uploading to Supabase Storage (adwafa-media)...</span>
+                        <span className="font-mono-num">{uploadProgress}%</span>
+                      </div>
+                      <div className="h-2 w-full bg-neutral-200 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-[#FF5A1F] transition-all duration-150"
+                          style={{ width: `${uploadProgress}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     {data.mediaAssets.length === 0 ? (
                       <div className="col-span-full bg-white border border-neutral-200 rounded-xl p-8 text-center text-xs text-neutral-500">
-                        Uploaded advertiser and admin media files appear here.
+                        Uploaded advertiser and admin media files appear here and persist in Supabase Storage.
                       </div>
                     ) : (
                       data.mediaAssets.map((m) => (
@@ -1676,11 +1755,22 @@ export function AdwafaAdminPortal({ onNavigate, onPublicRefresh }: { onNavigate:
                             <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-semibold uppercase">
                               {m.mediaType}
                             </span>
+                            <span
+                              className={`absolute top-2 right-2 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                m.storageProvider === 'cloud_storage'
+                                  ? 'bg-emerald-600/90 text-white'
+                                  : 'bg-amber-600/90 text-white'
+                              }`}
+                            >
+                              {m.storageProvider === 'cloud_storage' ? 'Supabase' : 'Local'}
+                            </span>
                           </div>
                           <div className="p-3 space-y-1.5">
-                            <div className="font-semibold truncate">{m.fileName}</div>
+                            <div className="font-semibold truncate" title={m.fileName}>{m.fileName}</div>
                             <div className="flex items-center justify-between text-[11px] text-neutral-500 gap-2">
-                              <span className="font-mono-num">{(m.sizeBytes / (1024 * 1024)).toFixed(2)} MB</span>
+                              <span className="font-mono-num">
+                                {(m.sizeBytes / (1024 * 1024)).toFixed(2)} MB · {new Date(m.createdAt).toLocaleDateString('en-IN')}
+                              </span>
                               <div className="flex items-center gap-2">
                                 <button
                                   type="button"
@@ -1703,8 +1793,8 @@ export function AdwafaAdminPortal({ onNavigate, onPublicRefresh }: { onNavigate:
                                     if (resp.ok) {
                                       setNotice(
                                         json.keptFileBecauseReferenced
-                                          ? `Removed "${m.fileName}" from library (file kept because a live banner/ad still uses it).`
-                                          : `Deleted "${m.fileName}" successfully.`
+                                          ? `Removed "${m.fileName}" from library (file kept in storage because a live banner/ad still uses it).`
+                                          : `Deleted "${m.fileName}" from media_assets${json.fileDeleted ? ' and Supabase Storage.' : '.'}`
                                       );
                                       refreshAll();
                                     } else {
@@ -1717,7 +1807,14 @@ export function AdwafaAdminPortal({ onNavigate, onPublicRefresh }: { onNavigate:
                                 </button>
                               </div>
                             </div>
-                            <div className="font-mono-num text-[10px] text-neutral-400 truncate">{m.fileUrl}</div>
+                            {m.storagePath && (
+                              <div className="font-mono-num text-[10px] text-neutral-500 truncate" title={m.storagePath}>
+                                {m.storagePath}
+                              </div>
+                            )}
+                            <div className="font-mono-num text-[10px] text-neutral-400 truncate" title={m.fileUrl}>
+                              {m.fileUrl}
+                            </div>
                           </div>
                         </div>
                       ))

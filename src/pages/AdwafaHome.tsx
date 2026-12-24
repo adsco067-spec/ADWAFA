@@ -7,7 +7,6 @@ import {
   Image as ImageIcon,
   LayoutTemplate,
   MessageCircle,
-  Play,
   ShieldCheck,
   Sparkles,
   Youtube,
@@ -16,7 +15,7 @@ import type { PublicSiteData } from '../types/adwafa';
 import { SlidingBannerCarousel } from '../components/SlidingBannerCarousel';
 import { NativeAdStrip } from '../components/NativeAdStrip';
 import { ResilientImage } from '../components/ResilientImage';
-import { VideoAdPlayer } from '../components/VideoAdPlayer';
+import { LargeVideoShowcase } from '../components/LargeVideoShowcase';
 import { formatInrSmart, formatPerDay, getAdTimingInfo, toSafeHttpUrl, trackAdEvent } from '../lib/formatters';
 import { buildGeneralApplyMessage, buildWhatsAppUrl, sanitizeWhatsAppNumber } from '../lib/whatsapp';
 
@@ -302,13 +301,15 @@ export function AdwafaHome({ data, onNavigate }: AdwafaHomeProps) {
         </div>
       </section>
 
-      {/* 5. VIDEO ADS SHOWCASE (CPV TRACKING + OWNER FALLBACK) */}
+      {/* 5. VIDEO ADS SHOWCASE (UP TO 3 LARGE SCREEN-RESPONSIVE VIDEOS + OWNER FALLBACK) */}
       {(videoAds.length > 0 || ownerVideoAds.length > 0) && (
         <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
-          <div className="flex items-end justify-between gap-4 mb-6">
+          <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
             <div>
               <div className="text-xs font-semibold text-[#FF5A1F]">
-                {videoAds.length > 0 ? 'Active Promotional Video Ads' : 'Featured Video Showcase'}
+                {videoAds.length > 0
+                  ? `Active Promotional Video Ads · ${Math.min(videoAds.length, 3)} / 3 Slots Live`
+                  : 'Featured Video Showcase · 3 Slots Available'}
               </div>
               <h2 className="font-display text-2xl font-bold text-[#0D0E12] mt-1">Watch Featured Campaigns</h2>
             </div>
@@ -320,192 +321,14 @@ export function AdwafaHome({ data, onNavigate }: AdwafaHomeProps) {
               All Video Ads →
             </button>
           </div>
-          {videoAds.length === 1 ? (
-            (() => {
-              const ad = videoAds[0];
-              const timing = getAdTimingInfo(ad.endDate);
-              return (
-                <article className="bg-[#0D0E12] text-white border border-neutral-800 rounded-2xl overflow-hidden shadow-xl">
-                  <div className="w-full aspect-video max-h-[72vh] bg-black relative">
-                    {ad.mediaType === 'video' ? (
-                      <VideoAdPlayer
-                        src={ad.mediaUrl}
-                        poster={ad.thumbnailUrl}
-                        autoPlay
-                        loop
-                        controls
-                        title={ad.title}
-                        onFirstPlay={() => trackAdEvent(ad.id, 'video_view')}
-                        className="w-full h-full object-contain bg-black"
-                      />
-                    ) : (
-                      <ResilientImage src={ad.mediaUrl} alt={ad.title} fallbackTitle={ad.companyName} className="w-full h-full object-cover" />
-                    )}
-                    <span className="absolute top-3 left-3 px-2.5 py-1 rounded bg-black/75 text-amber-300 text-xs font-mono-num">
-                      {timing.shortLabel}
-                    </span>
-                  </div>
-                  <div className="p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
-                    <div className="min-w-0 space-y-1">
-                      <div className="text-xs text-[#FF5A1F] font-semibold">{ad.companyName} · Fullscreen Featured Video · {timing.label}</div>
-                      <h3 className="font-display text-xl font-bold text-white">{ad.title}</h3>
-                      {ad.description && <p className="text-xs text-neutral-300 max-w-2xl">{ad.description}</p>}
-                    </div>
-                    <a
-                      href={toSafeHttpUrl(ad.targetWebsiteUrl)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => trackAdEvent(ad.id, 'click')}
-                      className="px-5 py-2.5 rounded-lg bg-[#FF5A1F] hover:bg-[#E04810] text-white text-sm font-semibold shrink-0 whitespace-nowrap"
-                    >
-                      {ad.ctaLabel || 'Visit Website'}
-                    </a>
-                  </div>
-                </article>
-              );
-            })()
-          ) : videoAds.length === 0 && ownerVideoAds.length === 1 ? (
-            (() => {
-              const ov = ownerVideoAds[0];
-              const isExt = /^https?:\/\//i.test(ov.targetWebsiteUrl || '');
-              return (
-                <article className="bg-[#0D0E12] text-white border border-neutral-800 rounded-2xl overflow-hidden shadow-xl">
-                  <div className="w-full aspect-video max-h-[72vh] bg-black relative">
-                    {ov.mediaType === 'video' ? (
-                      <VideoAdPlayer
-                        src={ov.mediaUrl}
-                        autoPlay
-                        loop
-                        controls
-                        title={ov.title}
-                        className="w-full h-full object-contain bg-black"
-                      />
-                    ) : (
-                      <ResilientImage src={ov.mediaUrl} alt={ov.title} fallbackTitle={content.brandName} className="w-full h-full object-cover" />
-                    )}
-                    <span className="absolute top-3 left-3 px-2.5 py-1 rounded bg-emerald-600/90 text-white text-[11px] font-semibold uppercase">
-                      Open to Book · {formatPerDay(pricing.video_ad.monthlyPrice)}
-                    </span>
-                  </div>
-                  <div className="p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
-                    <div className="min-w-0 space-y-1">
-                      <div className="text-xs text-[#FF5A1F] font-semibold">{content.brandName} · Fullscreen Featured Video</div>
-                      <h3 className="font-display text-xl font-bold text-white">{ov.title}</h3>
-                      {ov.description && <p className="text-xs text-neutral-300 max-w-2xl">{ov.description}</p>}
-                    </div>
-                    {isExt ? (
-                      <a
-                        href={toSafeHttpUrl(ov.targetWebsiteUrl)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-5 py-2.5 rounded-lg bg-[#FF5A1F] hover:bg-[#E04810] text-white text-sm font-semibold shrink-0 whitespace-nowrap"
-                      >
-                        {ov.ctaLabel || 'Visit Website'}
-                      </a>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => onNavigate(ov.targetWebsiteUrl || '/contact')}
-                        className="px-5 py-2.5 rounded-lg bg-[#FF5A1F] hover:bg-[#E04810] text-white text-sm font-semibold shrink-0 whitespace-nowrap cursor-pointer"
-                      >
-                        {ov.ctaLabel || 'Explore'}
-                      </button>
-                    )}
-                  </div>
-                </article>
-              );
-            })()
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {videoAds.length > 0
-                ? videoAds.slice(0, 3).map((ad) => {
-                    const timing = getAdTimingInfo(ad.endDate);
-                    return (
-                      <article key={ad.id} className="bg-white border border-neutral-200 rounded-xl overflow-hidden flex flex-col justify-between">
-                        <div className="aspect-video bg-black relative">
-                          {ad.mediaType === 'video' ? (
-                            <VideoAdPlayer
-                              src={ad.mediaUrl}
-                              poster={ad.thumbnailUrl}
-                              autoPlay
-                              loop
-                              controls
-                              title={ad.title}
-                              onFirstPlay={() => trackAdEvent(ad.id, 'video_view')}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="relative w-full h-full">
-                              <ResilientImage src={ad.mediaUrl} alt={ad.title} fallbackTitle={ad.companyName} className="w-full h-full object-cover" />
-                              <button
-                                type="button"
-                                onClick={() => trackAdEvent(ad.id, 'video_view')}
-                                className="absolute inset-0 flex items-center justify-center bg-black/35 text-white cursor-pointer"
-                                aria-label={`Play ${ad.title}`}
-                              >
-                                <Play className="w-10 h-10" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                        <div className="p-4 flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="text-[11px] text-neutral-500">{ad.companyName} · {timing.shortLabel}</div>
-                            <h3 className="font-semibold text-sm text-[#0D0E12] truncate">{ad.title}</h3>
-                          </div>
-                          <a
-                            href={toSafeHttpUrl(ad.targetWebsiteUrl)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={() => trackAdEvent(ad.id, 'click')}
-                            className="px-3 py-1.5 rounded-lg bg-[#FF5A1F] text-white text-xs font-semibold shrink-0 whitespace-nowrap"
-                          >
-                            Visit
-                          </a>
-                        </div>
-                      </article>
-                    );
-                  })
-                : ownerVideoAds.slice(0, 3).map((ov) => {
-                    const isExt = /^https?:\/\//i.test(ov.targetWebsiteUrl || '');
-                    return (
-                      <article key={ov.id} className="bg-white border border-neutral-200 rounded-xl overflow-hidden flex flex-col justify-between">
-                        <div className="aspect-video bg-black relative">
-                          {ov.mediaType === 'video' ? (
-                            <VideoAdPlayer src={ov.mediaUrl} autoPlay loop controls title={ov.title} className="w-full h-full object-cover" />
-                          ) : (
-                            <ResilientImage src={ov.mediaUrl} alt={ov.title} fallbackTitle={content.brandName} className="w-full h-full object-cover" />
-                          )}
-                        </div>
-                        <div className="p-4 flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="text-[11px] text-[#FF5A1F] font-semibold">Featured · {content.brandName}</div>
-                            <h3 className="font-semibold text-sm text-[#0D0E12] truncate">{ov.title}</h3>
-                          </div>
-                          {isExt ? (
-                            <a
-                              href={toSafeHttpUrl(ov.targetWebsiteUrl)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="px-3 py-1.5 rounded-lg bg-[#FF5A1F] text-white text-xs font-semibold shrink-0 whitespace-nowrap"
-                            >
-                              {ov.ctaLabel || 'Visit'}
-                            </a>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => onNavigate(ov.targetWebsiteUrl || '/contact')}
-                              className="px-3 py-1.5 rounded-lg bg-[#FF5A1F] text-white text-xs font-semibold shrink-0 whitespace-nowrap cursor-pointer"
-                            >
-                              {ov.ctaLabel || 'Explore'}
-                            </button>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
-            </div>
-          )}
+          <LargeVideoShowcase
+            paidAds={videoAds}
+            ownerAds={ownerVideoAds}
+            brandName={content.brandName}
+            monthlyPrice={pricing.video_ad.monthlyPrice}
+            maxSlots={3}
+            onNavigate={onNavigate}
+          />
         </section>
       )}
 

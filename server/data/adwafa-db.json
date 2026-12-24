@@ -1,5 +1,17 @@
 {
-  "users": [],
+  "users": [
+    {
+      "id": "usr_d93d34059daf",
+      "email": "adsco067@gmail.com",
+      "fullName": "Aryan",
+      "companyName": "ADWAFA",
+      "phone": "",
+      "role": "admin",
+      "passwordHash": "48335d688deedc636fa8430c746bd836903d0dc0ecf9682d99575c65aaf37c89c921743526a5ada27631f2adc9248be94c0448d07ea60345426584da841ef319",
+      "passwordSalt": "63b762b4ca988cf4ee476e1e27af5e94",
+      "createdAt": "2026-12-24T15:53:59.934Z"
+    }
+  ],
   "pricing": {
     "currency": "INR",
     "main_banner": {
@@ -97,21 +109,21 @@
       "campaignId": null,
       "fallbackTag": "Slot 01 · Main Banner Available",
       "fallbackHeading": "Put Your Brand in Slide Slot #01",
-      "fallbackDescription": "Book this independent homepage slider slot starting at ₹2,999/month or ₹3.00 per verified click. Ideal for flagship product launches.",
+      "fallbackDescription": "Book this independent homepage slider slot starting at ₹2,999/month or ₹3.00 per verified click.",
       "fallbackCtaLabel": "Book Slot #01",
       "fallbackCtaPath": "/banner-ads",
-      "fallbackImageUrl": "/uploads/b98baa58-5453-47e4-818d-47cf48d41249.png",
+      "fallbackImageUrl": "https://yvhjeexesqsgnmanhafa.supabase.co/storage/v1/object/public/adwafa-media/a88f083d-05ca-412e-bee4-3e501d8bc465.png",
       "fallbackMediaType": "image"
     },
     {
       "slotNumber": 2,
       "campaignId": null,
       "fallbackTag": "Slot 02 · Video Ads & CPV",
-      "fallbackHeading": "Promotional Video Ads From ₹30/Day",
-      "fallbackDescription": "Run engaging MP4/WebM video ads at ₹30/day (₹900/month) or ₹0.25 CPV with genuine view counting and bot filtering.",
+      "fallbackHeading": "Promotional Video Ads From ₹0.50 CPV",
+      "fallbackDescription": "Run engaging MP4/WebM video ads with genuine play/view counting and bot filtering.",
       "fallbackCtaLabel": "Explore Video Ads",
       "fallbackCtaPath": "/video-ads",
-      "fallbackImageUrl": "/uploads/3516d68a-34bf-4437-97d2-b11f41f93a8c.png",
+      "fallbackImageUrl": "/src/assets/images/adwafa_ai_video_studio_1797869897374.jpg",
       "fallbackMediaType": "image"
     },
     {
@@ -119,40 +131,44 @@
       "campaignId": null,
       "fallbackTag": "Slot 03 · YouTube & Instagram Ads",
       "fallbackHeading": "Scale Reach on YouTube & Instagram",
-      "fallbackDescription": "Launch structured Reels, Shorts, and In-Stream ad campaigns tailored for qualified traffic, leads, and brand recall.",
+      "fallbackDescription": "Launch structured Reels, Shorts, and In-Stream ad campaigns tailored for qualified traffic.",
       "fallbackCtaLabel": "View Social Ads",
       "fallbackCtaPath": "/social-ads",
-      "fallbackImageUrl": "/src/assets/images/adwafa_social_video_ads_1797869897391.jpg"
+      "fallbackImageUrl": "https://yvhjeexesqsgnmanhafa.supabase.co/storage/v1/object/public/adwafa-media/7620c6d7-7eeb-42e2-aa92-c240de75ba68.png",
+      "fallbackMediaType": "image"
     },
     {
       "slotNumber": 4,
       "campaignId": null,
       "fallbackTag": "Slot 04 · AI Video Studio",
       "fallbackHeading": "AI Video Creation Starting ₹3,000",
-      "fallbackDescription": "Turn your script, product photos, or offer brief into scroll-stopping commercial ad creatives ready for every platform.",
+      "fallbackDescription": "Turn your script, product photos, or offer brief into commercial ad creatives.",
       "fallbackCtaLabel": "Order AI Video",
       "fallbackCtaPath": "/ai-video-creation",
-      "fallbackImageUrl": "/src/assets/images/hero_adsco_campaign_1796916788314.jpg"
+      "fallbackImageUrl": "/src/assets/images/hero_adsco_campaign_1796916788314.jpg",
+      "fallbackMediaType": "image"
     },
     {
       "slotNumber": 5,
       "campaignId": null,
-      "fallbackTag": "Slot 05 · Small Banner CPC",
+      "fallbackTag": "Slot 05 · Display Banner CPC",
       "fallbackHeading": "Small Banner Ads From ₹1.50 Per Click",
-      "fallbackDescription": "Cost-effective rectangular banner placements designed for steady website clicks at ₹999/month or ₹1.50 CPC.",
+      "fallbackDescription": "Cost-effective rectangular banner placements designed for steady website clicks.",
       "fallbackCtaLabel": "Book Small Banner",
       "fallbackCtaPath": "/small-banner-ads",
-      "fallbackImageUrl": "/src/assets/images/banner_performance_ads_1796916788281.jpg"
+      "fallbackImageUrl": "https://yvhjeexesqsgnmanhafa.supabase.co/storage/v1/object/public/adwafa-media/3d7fe94e-a3d7-4f80-b0da-ff1b18070f55.png",
+      "fallbackMediaType": "image"
     },
     {
       "slotNumber": 6,
       "campaignId": null,
       "fallbackTag": "Slot 06 · Sponsored Reminders",
-      "fallbackHeading": "Frequency-Controlled Sponsored Reminders",
-      "fallbackDescription": "Non-intrusive floating recommendations capped per session so your message stays memorable starting ₹1,999/month or ₹2.00 CPC.",
+      "fallbackHeading": "2-Minute Repeating Sponsored Reminders",
+      "fallbackDescription": "Floating recommendations that reappear every 2 minutes starting ₹1,999/month or ₹2.00 CPC.",
       "fallbackCtaLabel": "Explore Reminders",
       "fallbackCtaPath": "/sponsored-ads",
-      "fallbackImageUrl": "/src/assets/images/portfolio_saas_enterprise_1796916789285.jpg"
+      "fallbackImageUrl": "https://yvhjeexesqsgnmanhafa.supabase.co/storage/v1/object/public/adwafa-media/e5b8b6e6-125e-4a36-b00e-af3b7d5e26b7.mp4",
+      "fallbackMediaType": "video"
     }
   ],
   "campaigns": [],
@@ -179,47 +195,105 @@
   "inquiries": [],
   "mediaAssets": [
     {
-      "id": "med_restored_vid2",
-      "ownerId": "restored",
-      "fileName": "adwafa-video-2.mp4",
-      "fileUrl": "/uploads/e2a852fc-d117-4ea8-a46a-0fd73d00aad0.mp4",
-      "mediaType": "video",
-      "sizeBytes": 4419343,
-      "storageProvider": "local_disk",
-      "createdAt": "2026-12-23T17:02:05.040Z"
-    },
-    {
-      "id": "med_restored_vid1",
-      "ownerId": "restored",
-      "fileName": "adwafa-video-1.mp4",
-      "fileUrl": "/uploads/37457fd1-0455-4565-a74f-180c0518ed70.mp4",
+      "id": "med_ccf268024780",
+      "ownerId": "usr_d93d34059daf",
+      "fileName": "ADWAFA_advertising_promotional_v__6157208c.mp4",
+      "fileUrl": "https://yvhjeexesqsgnmanhafa.supabase.co/storage/v1/object/public/adwafa-media/e814ccdd-909d-4da8-addc-3a9edf22f32f.mp4",
+      "storagePath": "adwafa-media/e814ccdd-909d-4da8-addc-3a9edf22f32f.mp4",
       "mediaType": "video",
       "sizeBytes": 6804322,
-      "storageProvider": "local_disk",
-      "createdAt": "2026-12-23T17:00:51.672Z"
+      "storageProvider": "cloud_storage",
+      "createdAt": "2026-12-24T16:26:00.448+00:00"
     },
     {
-      "id": "med_restored_img2",
-      "ownerId": "restored",
-      "fileName": "adwafa-banner-skyline.png",
-      "fileUrl": "/uploads/3516d68a-34bf-4437-97d2-b11f41f93a8c.png",
+      "id": "med_cca83858ecb2",
+      "ownerId": "usr_d93d34059daf",
+      "fileName": "ADWAFA_advertising_promotional_v__6157208c.mp4",
+      "fileUrl": "https://yvhjeexesqsgnmanhafa.supabase.co/storage/v1/object/public/adwafa-media/dd42b46c-5f36-4afa-8f3f-29b823d5b24f.mp4",
+      "storagePath": "adwafa-media/dd42b46c-5f36-4afa-8f3f-29b823d5b24f.mp4",
+      "mediaType": "video",
+      "sizeBytes": 6804322,
+      "storageProvider": "cloud_storage",
+      "createdAt": "2026-12-24T16:24:22.209+00:00"
+    },
+    {
+      "id": "med_31e3cb2aa10d",
+      "ownerId": "usr_d93d34059daf",
+      "fileName": "ADWAFA_advertising_promotional_v__6157208c.mp4",
+      "fileUrl": "https://yvhjeexesqsgnmanhafa.supabase.co/storage/v1/object/public/adwafa-media/a9be4738-1379-41d1-85af-1fb7318a9e66.mp4",
+      "storagePath": "adwafa-media/a9be4738-1379-41d1-85af-1fb7318a9e66.mp4",
+      "mediaType": "video",
+      "sizeBytes": 6804322,
+      "storageProvider": "cloud_storage",
+      "createdAt": "2026-12-24T16:22:13.882+00:00"
+    },
+    {
+      "id": "med_3dda9f93de8d",
+      "ownerId": "usr_d93d34059daf",
+      "fileName": "3D_motion_graphic_creating_website_bea24e4d.mp4",
+      "fileUrl": "https://yvhjeexesqsgnmanhafa.supabase.co/storage/v1/object/public/adwafa-media/e5b8b6e6-125e-4a36-b00e-af3b7d5e26b7.mp4",
+      "storagePath": "adwafa-media/e5b8b6e6-125e-4a36-b00e-af3b7d5e26b7.mp4",
+      "mediaType": "video",
+      "sizeBytes": 1766054,
+      "storageProvider": "cloud_storage",
+      "createdAt": "2026-12-24T16:18:00.672+00:00"
+    },
+    {
+      "id": "med_cbeebdce05b7",
+      "ownerId": "usr_d93d34059daf",
+      "fileName": "Orange Digital Marketing Megaphone.png",
+      "fileUrl": "https://yvhjeexesqsgnmanhafa.supabase.co/storage/v1/object/public/adwafa-media/3d7fe94e-a3d7-4f80-b0da-ff1b18070f55.png",
+      "storagePath": "adwafa-media/3d7fe94e-a3d7-4f80-b0da-ff1b18070f55.png",
+      "mediaType": "image",
+      "sizeBytes": 1403773,
+      "storageProvider": "cloud_storage",
+      "createdAt": "2026-12-24T16:17:27.675+00:00"
+    },
+    {
+      "id": "med_aa756cd3d7e0",
+      "ownerId": "usr_d93d34059daf",
+      "fileName": "Neon Analytics in the City.png",
+      "fileUrl": "https://yvhjeexesqsgnmanhafa.supabase.co/storage/v1/object/public/adwafa-media/7620c6d7-7eeb-42e2-aa92-c240de75ba68.png",
+      "storagePath": "adwafa-media/7620c6d7-7eeb-42e2-aa92-c240de75ba68.png",
       "mediaType": "image",
       "sizeBytes": 1811727,
-      "storageProvider": "local_disk",
-      "createdAt": "2026-12-23T16:55:08.444Z"
+      "storageProvider": "cloud_storage",
+      "createdAt": "2026-12-24T16:16:51.849+00:00"
     },
     {
-      "id": "med_restored_img1",
-      "ownerId": "restored",
-      "fileName": "adwafa-banner-analytics.png",
-      "fileUrl": "/uploads/b98baa58-5453-47e4-818d-47cf48d41249.png",
+      "id": "med_4258d3763d66",
+      "ownerId": "usr_d93d34059daf",
+      "fileName": "Modern Marketing Analytics Workspace.png",
+      "fileUrl": "https://yvhjeexesqsgnmanhafa.supabase.co/storage/v1/object/public/adwafa-media/a88f083d-05ca-412e-bee4-3e501d8bc465.png",
+      "storagePath": "adwafa-media/a88f083d-05ca-412e-bee4-3e501d8bc465.png",
       "mediaType": "image",
       "sizeBytes": 1562193,
-      "storageProvider": "local_disk",
-      "createdAt": "2026-12-23T16:54:26.535Z"
+      "storageProvider": "cloud_storage",
+      "createdAt": "2026-12-24T16:16:26.924+00:00"
+    }
+  ],
+  "ownerVideoAds": [
+    {
+      "id": "ovd_4046e3f9b1f9",
+      "title": "Best Advertisement Platform in India",
+      "enabled": true,
+      "ctaLabel": "Visit Website",
+      "mediaUrl": "https://yvhjeexesqsgnmanhafa.supabase.co/storage/v1/object/public/adwafa-media/e814ccdd-909d-4da8-addc-3a9edf22f32f.mp4",
+      "createdAt": "2026-12-24T16:27:00.372Z",
+      "mediaType": "video",
+      "description": "",
+      "targetWebsiteUrl": "/contact"
     }
   ],
   "activityLogs": [
+    {
+      "id": "log_fb87cf279884",
+      "actorEmail": "adsco067@gmail.com",
+      "actorRole": "admin",
+      "action": "BOOTSTRAP_OWNER",
+      "details": "Claimed first-run owner admin credentials.",
+      "createdAt": "2026-12-24T15:53:59.934Z"
+    },
     {
       "id": "log_59be537e0437",
       "actorEmail": "verify-srv@example.com",

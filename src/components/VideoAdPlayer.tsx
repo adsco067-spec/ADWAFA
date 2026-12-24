@@ -9,6 +9,7 @@ interface VideoAdPlayerProps {
   controls?: boolean;
   loop?: boolean;
   onFirstPlay?: () => void;
+  onEnded?: () => void;
   title?: string;
 }
 
@@ -20,6 +21,7 @@ export function VideoAdPlayer({
   controls = false,
   loop = true,
   onFirstPlay,
+  onEnded,
   title,
 }: VideoAdPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -97,6 +99,7 @@ export function VideoAdPlayer({
         controls={controls}
         preload="auto"
         onPlay={handlePlay}
+        onEnded={onEnded}
         aria-label={title || 'Promotional video ad'}
         className={className}
       />

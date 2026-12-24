@@ -5,8 +5,10 @@ export function getAdwafaIntegrationStatus(): IntegrationStatus {
   const hasPostgres = Boolean(process.env.DATABASE_URL || (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY));
   const hasRazorpayKey = Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_ID.trim());
   const hasRazorpaySecret = Boolean(process.env.RAZORPAY_KEY_SECRET && process.env.RAZORPAY_KEY_SECRET.trim());
+  const hasSupabaseStorage = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
   const hasCloudStorage = Boolean(
-    process.env.CLOUDINARY_URL ||
+    hasSupabaseStorage ||
+      process.env.CLOUDINARY_URL ||
       (process.env.S3_BUCKET && process.env.S3_ACCESS_KEY_ID && process.env.S3_SECRET_ACCESS_KEY)
   );
 
@@ -29,10 +31,12 @@ export function getAdwafaIntegrationStatus(): IntegrationStatus {
     },
     cloudStorage: {
       configured: hasCloudStorage,
-      message: hasCloudStorage
-        ? 'External cloud media storage credentials detected.'
-        : 'Uploads persist safely to server/uploads on local disk. Configure S3_* or CLOUDINARY_URL in Secrets for external cloud CDN storage.',
-      envVars: ['S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'CLOUDINARY_URL'],
+      message: hasSupabaseStorage
+        ? 'Persistent Supabase Storage (adwafa-media bucket) active for image and video uploads.'
+        : hasCloudStorage
+          ? 'External cloud media storage credentials detected.'
+          : 'Uploads save to server/uploads on local disk (temporary across sandbox restarts). Connect Supabase Storage for permanent cloud uploads.',
+      envVars: ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'CLOUDINARY_URL'],
     },
     botProtection: {
       active: true,

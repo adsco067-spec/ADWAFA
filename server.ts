@@ -7,6 +7,27 @@ import { createServer as createViteServer } from 'vite';
 import { createInitialSlots, getDb, makeId, saveDb, type StoredAdwafaUser } from './server/adwafaStore.ts';
 import { formatSupabaseDbError, getServerSupabaseClient } from './server/supabaseServer.ts';
 import {
+  deleteFromSupabaseStorageByUrl,
+  ensurePublicMediaBucket,
+  resolveCanonicalContentType,
+  uploadToSupabaseStorage,
+} from './server/supabaseStorage.ts';
+import {
+  deleteCampaignInSupabase,
+  deleteMediaAssetInSupabase,
+  ensureUserInSupabase,
+  getMediaAssetByIdFromSupabase,
+  insertMediaAssetInSupabase,
+  listBannerSlotsFromSupabase,
+  listCampaignsFromSupabase,
+  listMediaAssetsFromSupabase,
+  listUsersFromSupabase,
+  loadSiteBundleFromSupabase,
+  saveSiteBundleToSupabase,
+  upsertBannerSlotInSupabase,
+  upsertCampaignInSupabase,
+} from './server/supabaseMediaSync.ts';
+import {
   hashPassword,
   requireAdmin,
   requireAuth,
@@ -89,6 +110,16 @@ function resolveUploadType(rawMime: string, fileName: string): { ext: string; me
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024; // 50 MB
+const MAX_VIDEO_AD_SLOTS = 3; // Up to 3 advertisers can run large video ads at a time
+
+function calcDaysLeft(endDate?: string | null): number | null {
+  if (!endDate) return null;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayMs = new Date(`${todayStr}T00:00:00`).getTime();
+  const endMs = new Date(`${endDate.slice(0, 10)}T00:00:00`).getTime();
+  if (Number.isNaN(endMs)) return null;
+  return Math.max(0, Math.ceil((endMs - todayMs) / 86_400_000));
+}
 
 function sanitizeUser(u: StoredAdwafaUser): UserAccount {
   return {
@@ -209,6 +240,91 @@ function activateCampaignAfterPayment(db: ReturnType<typeof getDb>, campaignId: 
     camp.status = 'active';
   }
   camp.updatedAt = new Date().toISOString();
+  void upsertCampaignInSupabase(camp);
+}
+
+function buildSanitizedMediaName(rawTitle: string | undefined, fallbackName: string, ext: string): string {
+  const base = String(rawTitle || fallbackName || `media.${ext}`)
+    .trim()
+    .replace(/[^a-zA-Z0-9 ._-]/g, '_')
+    .replace(/\s+/g, ' ')
+    .slice(0, 110);
+  if (!base) return `media.${ext}`;
+  return base.toLowerCase().endsWith(`.${ext.toLowerCase()}`) ? base : `${base}.${ext}`;
+}
+
+async function syncLocalUsersAndHydrateFromSupabase(): Promise<void> {
+  const sb = getServerSupabaseClient();
+  if (!sb.configured || !sb.client) return;
+
+  await ensurePublicMediaBucket().catch(() => {});
+
+  const db = getDb();
+  // 1. Push any local-only users to Supabase so FK constraints succeed
+  for (const u of db.users) {
+    await ensureUserInSupabase(u).catch(() => {});
+  }
+  // 2. Pull Supabase users into memory if missing locally (keeps logins across restarts)
+  const remoteUsers = await listUsersFromSupabase();
+  if (remoteUsers.ok) {
+    let changed = false;
+    for (const ru of remoteUsers.users) {
+      if (!db.users.some((lu) => lu.id === ru.id || lu.email.toLowerCase() === ru.email.toLowerCase())) {
+        db.users.push(ru);
+        changed = true;
+      }
+    }
+    if (changed) saveDb(db);
+  }
+  // 3. Hydrate banner slots, campaigns, media_assets, site_content + ownerVideoAds
+  const [slotsRes, campRes, mediaRes, siteRes] = await Promise.all([
+    listBannerSlotsFromSupabase(),
+    listCampaignsFromSupabase(),
+    listMediaAssetsFromSupabase(),
+    loadSiteBundleFromSupabase(),
+  ]);
+  let metaChanged = false;
+  if (slotsRes.ok && slotsRes.slots.length > 0) {
+    db.mainBannerSlots = slotsRes.slots;
+    metaChanged = true;
+  }
+  if (campRes.ok) {
+    db.campaigns = campRes.campaigns;
+    metaChanged = true;
+  }
+  if (mediaRes.ok) {
+    db.mediaAssets = mediaRes.assets;
+    metaChanged = true;
+  }
+  if (siteRes.ok && siteRes.exists) {
+    if (siteRes.bundle.content) {
+      db.siteContent = { ...db.siteContent, ...siteRes.bundle.content };
+    }
+    db.ownerVideoAds = siteRes.bundle.ownerVideoAds;
+    metaChanged = true;
+  } else if (siteRes.ok && !siteRes.exists) {
+    // Seed initial site_content row into Supabase so ownerVideoAds always has a home
+    await saveSiteBundleToSupabase({ content: db.siteContent, ownerVideoAds: db.ownerVideoAds }).catch(() => {});
+  }
+  if (metaChanged) saveDb(db);
+}
+
+async function resolveSupabaseOwnerId(userId: string): Promise<{ ok: true; userId: string } | { ok: false; error: string }> {
+  const db = getDb();
+  const user = db.users.find((u) => u.id === userId);
+  if (user) {
+    return ensureUserInSupabase(user);
+  }
+  const remoteUsers = await listUsersFromSupabase();
+  if (remoteUsers.ok) {
+    const found = remoteUsers.users.find((u) => u.id === userId);
+    if (found) {
+      db.users.push(found);
+      saveDb(db);
+      return { ok: true, userId: found.id };
+    }
+  }
+  return { ok: false, error: 'Authenticated user record not found in Supabase users table.' };
 }
 
 async function startServer() {
@@ -235,18 +351,49 @@ async function startServer() {
       },
     })
   );
+  app.use('/uploads', (_req, res) => {
+    res.status(404).json({ error: 'Uploaded media file not found.' });
+  });
 
   // =========================================================================
   // PUBLIC SITE DATA & INTEGRATIONS
   // =========================================================================
-  app.get('/api/public/site-data', (_req, res) => {
+  app.get('/api/public/site-data', async (_req, res) => {
     const db = getDb();
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const [slotsRes, campRes, siteRes] = await Promise.all([
+        listBannerSlotsFromSupabase(),
+        listCampaignsFromSupabase(),
+        loadSiteBundleFromSupabase(),
+      ]);
+      if (slotsRes.ok && slotsRes.slots.length > 0) db.mainBannerSlots = slotsRes.slots;
+      if (campRes.ok) db.campaigns = campRes.campaigns;
+      if (siteRes.ok && siteRes.exists) {
+        if (siteRes.bundle.content) db.siteContent = { ...db.siteContent, ...siteRes.bundle.content };
+        db.ownerVideoAds = siteRes.bundle.ownerVideoAds;
+      }
+    }
+
     const slots = db.mainBannerSlots.map((slot) => {
       const assigned = slot.campaignId ? db.campaigns.find((c) => c.id === slot.campaignId) : undefined;
       const validCampaign = assigned && isCampaignEligible(assigned) ? assigned : null;
+      const pairedVideoCampaign =
+        validCampaign && validCampaign.mediaType !== 'video'
+          ? db.campaigns.find(
+              (c) =>
+                c.format === 'main_banner' &&
+                c.mediaType === 'video' &&
+                c.slotNumber === slot.slotNumber &&
+                c.advertiserId === validCampaign.advertiserId &&
+                c.id !== validCampaign.id &&
+                isCampaignEligible(c)
+            ) || null
+          : null;
       return {
         ...slot,
         campaign: validCampaign,
+        pairedVideoCampaign,
       };
     });
 
@@ -272,7 +419,8 @@ async function startServer() {
 
     const videoAds = db.campaigns
       .filter((c) => c.format === 'video_ad' && isCampaignEligible(c))
-      .sort((a, b) => b.unitRate - a.unitRate || b.createdAt.localeCompare(a.createdAt));
+      .sort((a, b) => b.unitRate - a.unitRate || b.createdAt.localeCompare(a.createdAt))
+      .slice(0, MAX_VIDEO_AD_SLOTS);
 
     res.json({
       content: db.siteContent,
@@ -648,8 +796,19 @@ async function startServer() {
   // =========================================================================
   // AUTHENTICATION (ADVERTISER + OWNER-ONLY ADMIN)
   // =========================================================================
-  app.get('/api/auth/admin-status', (_req, res) => {
+  app.get('/api/auth/admin-status', async (_req, res) => {
     const db = getDb();
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const remoteUsers = await listUsersFromSupabase();
+      if (remoteUsers.ok) {
+        for (const ru of remoteUsers.users) {
+          if (!db.users.some((lu) => lu.id === ru.id || lu.email.toLowerCase() === ru.email.toLowerCase())) {
+            db.users.push(ru);
+          }
+        }
+      }
+    }
     const hasEnvPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
     const hasClaimedAdmin = db.users.some((u) => u.role === 'admin');
     res.json({
@@ -659,8 +818,19 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/bootstrap-admin', (req, res) => {
+  app.post('/api/auth/bootstrap-admin', async (req, res) => {
     const db = getDb();
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const remoteUsers = await listUsersFromSupabase();
+      if (remoteUsers.ok) {
+        for (const ru of remoteUsers.users) {
+          if (!db.users.some((lu) => lu.id === ru.id || lu.email.toLowerCase() === ru.email.toLowerCase())) {
+            db.users.push(ru);
+          }
+        }
+      }
+    }
     const hasEnvPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
     const hasClaimedAdmin = db.users.some((u) => u.role === 'admin');
     if (hasEnvPasscode || hasClaimedAdmin) {
@@ -685,6 +855,14 @@ async function startServer() {
       passwordSalt: salt,
       createdAt: new Date().toISOString(),
     };
+    if (sb.configured && sb.client) {
+      const saved = await ensureUserInSupabase(owner);
+      if (!saved.ok) {
+        res.status(502).json({ error: `Could not persist owner account in Supabase: ${saved.error}` });
+        return;
+      }
+      owner.id = saved.userId;
+    }
     db.users.push(owner);
     logActivity(owner.email, 'admin', 'BOOTSTRAP_OWNER', 'Claimed first-run owner admin credentials.');
     saveDb(db);
@@ -692,9 +870,20 @@ async function startServer() {
     res.status(201).json({ token, user: sanitizeUser(owner) });
   });
 
-  app.post('/api/auth/admin-login', (req, res) => {
+  app.post('/api/auth/admin-login', async (req, res) => {
     const { email, password } = req.body ?? {};
     const db = getDb();
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const remoteUsers = await listUsersFromSupabase();
+      if (remoteUsers.ok) {
+        for (const ru of remoteUsers.users) {
+          if (!db.users.some((lu) => lu.id === ru.id || lu.email.toLowerCase() === ru.email.toLowerCase())) {
+            db.users.push(ru);
+          }
+        }
+      }
+    }
     const envPasscode = process.env.ADMIN_PASSCODE?.trim();
 
     if (envPasscode && typeof password === 'string' && safeCompareStrings(password, envPasscode)) {
@@ -714,8 +903,12 @@ async function startServer() {
           createdAt: new Date().toISOString(),
         };
         db.users.push(owner);
-        saveDb(db);
       }
+      if (sb.configured && sb.client) {
+        const synced = await ensureUserInSupabase(owner);
+        if (synced.ok) owner.id = synced.userId;
+      }
+      saveDb(db);
       const token = signSessionToken({ userId: owner.id, email: owner.email, role: 'admin' });
       logActivity(owner.email, 'admin', 'ADMIN_LOGIN', 'Signed in via ADMIN_PASSCODE.');
       saveDb(db);
@@ -733,13 +926,16 @@ async function startServer() {
       res.status(401).json({ error: 'Invalid owner credentials.' });
       return;
     }
+    if (sb.configured && sb.client) {
+      await ensureUserInSupabase(adminUser).catch(() => {});
+    }
     const token = signSessionToken({ userId: adminUser.id, email: adminUser.email, role: 'admin' });
     logActivity(adminUser.email, 'admin', 'ADMIN_LOGIN', 'Signed in to Owner Admin Portal.');
     saveDb(db);
     res.json({ token, user: sanitizeUser(adminUser) });
   });
 
-  app.post('/api/auth/register', (req, res) => {
+  app.post('/api/auth/register', async (req, res) => {
     const { email, password, fullName, companyName, phone } = req.body ?? {};
     if (!email || !isValidEmail(String(email)) || !password || String(password).length < 8 || !fullName) {
       res.status(400).json({ error: 'Full name, valid email, and password (minimum 8 characters) are required.' });
@@ -747,6 +943,14 @@ async function startServer() {
     }
     const db = getDb();
     const normalizedEmail = String(email).trim().toLowerCase();
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const remoteUsers = await listUsersFromSupabase();
+      if (remoteUsers.ok && remoteUsers.users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
+        res.status(409).json({ error: 'An account with this email already exists.' });
+        return;
+      }
+    }
     if (db.users.some((u) => u.email === normalizedEmail)) {
       res.status(409).json({ error: 'An account with this email already exists.' });
       return;
@@ -763,6 +967,14 @@ async function startServer() {
       passwordSalt: salt,
       createdAt: new Date().toISOString(),
     };
+    if (sb.configured && sb.client) {
+      const saved = await ensureUserInSupabase(user);
+      if (!saved.ok) {
+        res.status(502).json({ error: `Could not create account in Supabase: ${saved.error}` });
+        return;
+      }
+      user.id = saved.userId;
+    }
     db.users.push(user);
     logActivity(user.email, 'advertiser', 'REGISTER', `New advertiser registered: ${user.companyName}`);
     saveDb(db);
@@ -770,18 +982,32 @@ async function startServer() {
     res.status(201).json({ token, user: sanitizeUser(user) });
   });
 
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', async (req, res) => {
     const { email, password } = req.body ?? {};
     if (!email || !password) {
       res.status(400).json({ error: 'Email and password are required.' });
       return;
     }
     const db = getDb();
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const remoteUsers = await listUsersFromSupabase();
+      if (remoteUsers.ok) {
+        for (const ru of remoteUsers.users) {
+          if (!db.users.some((lu) => lu.id === ru.id || lu.email.toLowerCase() === ru.email.toLowerCase())) {
+            db.users.push(ru);
+          }
+        }
+      }
+    }
     const normalizedEmail = String(email).trim().toLowerCase();
     const user = db.users.find((u) => u.email === normalizedEmail);
     if (!user || !verifyPassword(String(password), user.passwordHash, user.passwordSalt)) {
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
+    }
+    if (sb.configured && sb.client) {
+      await ensureUserInSupabase(user).catch(() => {});
     }
     const token = signSessionToken({ userId: user.id, email: user.email, role: user.role });
     res.json({ token, user: sanitizeUser(user) });
@@ -816,6 +1042,13 @@ async function startServer() {
     } catch {
       decodedFileName = rawHeaderName;
     }
+    const rawTitleHeader = String(req.headers['x-media-title'] || '');
+    let decodedTitle = '';
+    try {
+      decodedTitle = decodeURIComponent(rawTitleHeader).trim();
+    } catch {
+      decodedTitle = rawTitleHeader.trim();
+    }
     const contentType = String(req.headers['content-type'] || '');
     const resolvedType = resolveUploadType(contentType, decodedFileName);
     if (!resolvedType) {
@@ -838,21 +1071,14 @@ async function startServer() {
     }
 
     const safeName = `${crypto.randomUUID()}.${resolvedType.ext}`;
-    const resolvedPath = path.resolve(UPLOADS_DIR, safeName);
-    if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
-      res.status(400).json({ error: 'Invalid target file path.' });
-      return;
-    }
-
-    const writeStream = fs.createWriteStream(resolvedPath);
+    const chunks: Buffer[] = [];
     let receivedBytes = 0;
     let settled = false;
 
-    const failAndCleanup = (status: number, message: string) => {
+    const failRequest = (status: number, message: string) => {
       if (settled) return;
       settled = true;
-      writeStream.destroy();
-      fs.unlink(resolvedPath, () => {});
+      chunks.length = 0;
       if (!res.headersSent) {
         res.status(status).json({ error: message });
       }
@@ -863,7 +1089,7 @@ async function startServer() {
       receivedBytes += chunk.length;
       if (receivedBytes > maxBytes) {
         req.pause();
-        failAndCleanup(
+        failRequest(
           413,
           resolvedType.mediaType === 'video'
             ? 'Video size must be 50 MB or less.'
@@ -871,50 +1097,92 @@ async function startServer() {
         );
         return;
       }
-      if (!writeStream.write(chunk)) {
-        req.pause();
-        writeStream.once('drain', () => {
-          if (!settled) req.resume();
-        });
-      }
+      chunks.push(chunk);
     });
 
-    req.on('end', () => {
+    req.on('end', async () => {
       if (settled) return;
       if (receivedBytes === 0) {
-        failAndCleanup(400, 'Empty file received. Please select a valid image or video file.');
+        failRequest(400, 'Empty file received. Please select a valid image or video file.');
         return;
       }
-      writeStream.end(() => {
-        if (settled) return;
-        settled = true;
-        const db = getDb();
-        const asset: MediaAsset = {
+      settled = true;
+      const fileBuffer = Buffer.concat(chunks, receivedBytes);
+      chunks.length = 0;
+      const displayName = buildSanitizedMediaName(decodedTitle, decodedFileName, resolvedType.ext);
+      const sb = getServerSupabaseClient();
+
+      if (sb.configured && sb.client) {
+        const ownerRes = await resolveSupabaseOwnerId(req.session!.userId);
+        if (!ownerRes.ok) {
+          res.status(502).json({ error: `Upload failed (owner sync error): ${ownerRes.error}` });
+          return;
+        }
+        const uploaded = await uploadToSupabaseStorage({
+          objectName: safeName,
+          buffer: fileBuffer,
+          contentType: resolveCanonicalContentType(resolvedType.ext),
+        });
+        if (!uploaded.ok) {
+          res.status(502).json({ error: `Supabase Storage upload failed: ${uploaded.error}` });
+          return;
+        }
+
+        const candidate: MediaAsset = {
           id: makeId('med'),
-          ownerId: req.session!.userId,
-          fileName: String(decodedFileName || safeName).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120),
-          fileUrl: `/uploads/${safeName}`,
+          ownerId: ownerRes.userId,
+          fileName: displayName,
+          fileUrl: uploaded.publicUrl,
+          storagePath: uploaded.storagePath,
           mediaType: resolvedType.mediaType,
           sizeBytes: receivedBytes,
-          storageProvider: 'local_disk',
+          storageProvider: 'cloud_storage',
           createdAt: new Date().toISOString(),
         };
-        db.mediaAssets.unshift(asset);
+        const inserted = await insertMediaAssetInSupabase(candidate);
+        if (!inserted.ok) {
+          await deleteFromSupabaseStorageByUrl(uploaded.publicUrl).catch(() => {});
+          res.status(502).json({ error: `Saved file cleanup triggered — media_assets insert failed: ${inserted.error}` });
+          return;
+        }
+
+        const db = getDb();
+        db.mediaAssets.unshift(inserted.asset);
         saveDb(db);
-        res.status(201).json({ asset });
-      });
+        res.status(201).json({ asset: inserted.asset });
+        return;
+      }
+
+      // Only reached when Supabase credentials are NOT configured
+      const resolvedPath = path.resolve(UPLOADS_DIR, safeName);
+      if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
+        res.status(400).json({ error: 'Invalid target file path.' });
+        return;
+      }
+      fs.writeFileSync(resolvedPath, fileBuffer);
+      const db = getDb();
+      const asset: MediaAsset = {
+        id: makeId('med'),
+        ownerId: req.session!.userId,
+        fileName: displayName,
+        fileUrl: `/uploads/${safeName}`,
+        mediaType: resolvedType.mediaType,
+        sizeBytes: receivedBytes,
+        storageProvider: 'local_disk',
+        createdAt: new Date().toISOString(),
+      };
+      db.mediaAssets.unshift(asset);
+      saveDb(db);
+      res.status(201).json({ asset });
     });
 
     req.on('error', () => {
-      failAndCleanup(500, 'Upload interrupted. Please try again.');
-    });
-    writeStream.on('error', () => {
-      failAndCleanup(500, 'Could not save uploaded file to server disk.');
+      failRequest(500, 'Upload interrupted. Please try again.');
     });
   });
 
-  app.post('/api/upload', requireAuth, (req: AuthedRequest, res) => {
-    const { dataUrl, fileName } = req.body ?? {};
+  app.post('/api/upload', requireAuth, async (req: AuthedRequest, res) => {
+    const { dataUrl, fileName, title } = req.body ?? {};
     if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
       res.status(400).json({ error: 'Valid base64 dataUrl is required.' });
       return;
@@ -955,6 +1223,52 @@ async function startServer() {
     }
 
     const safeName = `${crypto.randomUUID()}.${resolvedType.ext}`;
+    const displayName = buildSanitizedMediaName(
+      typeof title === 'string' ? title : undefined,
+      String(fileName || safeName),
+      resolvedType.ext
+    );
+    const sb = getServerSupabaseClient();
+
+    if (sb.configured && sb.client) {
+      const ownerRes = await resolveSupabaseOwnerId(req.session!.userId);
+      if (!ownerRes.ok) {
+        res.status(502).json({ error: `Upload failed (owner sync error): ${ownerRes.error}` });
+        return;
+      }
+      const uploaded = await uploadToSupabaseStorage({
+        objectName: safeName,
+        buffer,
+        contentType: resolveCanonicalContentType(resolvedType.ext),
+      });
+      if (!uploaded.ok) {
+        res.status(502).json({ error: `Supabase Storage upload failed: ${uploaded.error}` });
+        return;
+      }
+      const candidate: MediaAsset = {
+        id: makeId('med'),
+        ownerId: ownerRes.userId,
+        fileName: displayName,
+        fileUrl: uploaded.publicUrl,
+        storagePath: uploaded.storagePath,
+        mediaType: resolvedType.mediaType,
+        sizeBytes: buffer.length,
+        storageProvider: 'cloud_storage',
+        createdAt: new Date().toISOString(),
+      };
+      const inserted = await insertMediaAssetInSupabase(candidate);
+      if (!inserted.ok) {
+        await deleteFromSupabaseStorageByUrl(uploaded.publicUrl).catch(() => {});
+        res.status(502).json({ error: `Saved file cleanup triggered — media_assets insert failed: ${inserted.error}` });
+        return;
+      }
+      const db = getDb();
+      db.mediaAssets.unshift(inserted.asset);
+      saveDb(db);
+      res.status(201).json({ asset: inserted.asset });
+      return;
+    }
+
     const resolved = path.resolve(UPLOADS_DIR, safeName);
     if (!resolved.startsWith(UPLOADS_DIR + path.sep)) {
       res.status(400).json({ error: 'Invalid target file path.' });
@@ -966,7 +1280,7 @@ async function startServer() {
     const asset: MediaAsset = {
       id: makeId('med'),
       ownerId: req.session!.userId,
-      fileName: String(fileName || safeName).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120),
+      fileName: displayName,
       fileUrl: `/uploads/${safeName}`,
       mediaType: resolvedType.mediaType,
       sizeBytes: buffer.length,
@@ -981,8 +1295,19 @@ async function startServer() {
   // =========================================================================
   // ADVERTISER DASHBOARD API
   // =========================================================================
-  app.get('/api/advertiser/overview', requireAuth, (req: AuthedRequest, res) => {
+  app.get('/api/advertiser/overview', requireAuth, async (req: AuthedRequest, res) => {
     const db = getDb();
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const [slotsRes, campRes, mediaRes] = await Promise.all([
+        listBannerSlotsFromSupabase(),
+        listCampaignsFromSupabase(),
+        listMediaAssetsFromSupabase(),
+      ]);
+      if (slotsRes.ok && slotsRes.slots.length > 0) db.mainBannerSlots = slotsRes.slots;
+      if (campRes.ok) db.campaigns = campRes.campaigns;
+      if (mediaRes.ok) db.mediaAssets = mediaRes.assets;
+    }
     const uid = req.session!.userId;
     const campaigns = db.campaigns.filter((c) => c.advertiserId === uid);
     const payments = db.payments.filter((p) => p.advertiserId === uid);
@@ -990,15 +1315,6 @@ async function startServer() {
     const mediaAssets = db.mediaAssets.filter((m) => m.ownerId === uid);
     const campIds = new Set(campaigns.map((c) => c.id));
     const events = db.trackingEvents.filter((t) => campIds.has(t.campaignId)).slice(0, 100);
-
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const todayMs = new Date(`${todayStr}T00:00:00`).getTime();
-    const calcDaysLeft = (endDate?: string | null): number | null => {
-      if (!endDate) return null;
-      const endMs = new Date(`${endDate.slice(0, 10)}T00:00:00`).getTime();
-      if (Number.isNaN(endMs)) return null;
-      return Math.max(0, Math.ceil((endMs - todayMs) / 86_400_000));
-    };
 
     const slots = db.mainBannerSlots.map((s) => {
       const assigned = s.campaignId ? db.campaigns.find((c) => c.id === s.campaignId && isCampaignEligible(c)) : undefined;
@@ -1013,14 +1329,46 @@ async function startServer() {
     });
 
     const activeVideos = db.campaigns
-      .filter((c) => c.format === 'video_ad' && isCampaignEligible(c))
+      .filter(
+        (c) =>
+          c.format === 'video_ad' &&
+          c.paymentStatus === 'paid' &&
+          ['active', 'paused', 'pending_review'].includes(c.status)
+      )
       .sort((a, b) => a.endDate.localeCompare(b.endDate));
     const videoSchedule = {
       activeCount: activeVideos.length,
+      maxSlots: MAX_VIDEO_AD_SLOTS,
+      availableSlots: Math.max(0, MAX_VIDEO_AD_SLOTS - activeVideos.length),
+      isFull: activeVideos.length >= MAX_VIDEO_AD_SLOTS,
       earliestEndDate: activeVideos[0]?.endDate ?? null,
       latestEndDate: activeVideos[activeVideos.length - 1]?.endDate ?? null,
       earliestDaysLeft: activeVideos[0] ? calcDaysLeft(activeVideos[0].endDate) : null,
+      occupiedSlots: activeVideos.slice(0, MAX_VIDEO_AD_SLOTS).map((c, idx) => ({
+        slot: idx + 1,
+        startDate: c.startDate,
+        endDate: c.endDate,
+        daysLeft: calcDaysLeft(c.endDate),
+        ownedByMe: c.advertiserId === req.session!.userId,
+      })),
     };
+
+    const eligibleVideoBannerSlots = Array.from(
+      new Set(
+        campaigns
+          .filter(
+            (c) =>
+              c.format === 'main_banner' &&
+              c.mediaType === 'image' &&
+              c.paymentStatus === 'paid' &&
+              ['active', 'paused', 'pending_review'].includes(c.status) &&
+              typeof c.slotNumber === 'number' &&
+              c.slotNumber >= 1 &&
+              c.slotNumber <= 6
+          )
+          .map((c) => c.slotNumber as number)
+      )
+    ).sort((a, b) => a - b);
 
     res.json({
       campaigns,
@@ -1029,6 +1377,7 @@ async function startServer() {
       mediaAssets,
       events,
       slots,
+      eligibleVideoBannerSlots,
       videoSchedule,
       pricing: db.pricing,
       upiConfig: db.upiConfig,
@@ -1036,7 +1385,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/advertiser/campaigns', requireAuth, (req: AuthedRequest, res) => {
+  app.post('/api/advertiser/campaigns', requireAuth, async (req: AuthedRequest, res) => {
     const db = getDb();
     const user = db.users.find((u) => u.id === req.session!.userId);
     if (!user) {
@@ -1099,6 +1448,68 @@ async function startServer() {
       if (sn >= 1 && sn <= 6) slotNumber = Math.floor(sn);
     }
 
+    // Strict business rule: Main Banner video add-on is only allowed for advertisers
+    // who already have a paid Main Banner image ad (separate charges apply).
+    if (format === 'main_banner' && isVideoMedia) {
+      const sbCheck = getServerSupabaseClient();
+      if (sbCheck.configured && sbCheck.client) {
+        const remoteCamps = await listCampaignsFromSupabase();
+        if (remoteCamps.ok) db.campaigns = remoteCamps.campaigns;
+      }
+      const myImageBanners = db.campaigns.filter(
+        (c) =>
+          c.advertiserId === user.id &&
+          c.format === 'main_banner' &&
+          c.mediaType === 'image' &&
+          c.paymentStatus === 'paid' &&
+          ['active', 'paused', 'pending_review'].includes(c.status)
+      );
+      if (myImageBanners.length === 0) {
+        res.status(403).json({
+          error:
+            'To add a Video on Main Banner, you must first place and pay for a Main Banner Image ad. Both carry separate charges.',
+        });
+        return;
+      }
+      const eligibleSlots = Array.from(
+        new Set(myImageBanners.map((c) => c.slotNumber).filter((n): n is number => typeof n === 'number' && n >= 1 && n <= 6))
+      ).sort((a, b) => a - b);
+      if (slotNumber !== null && eligibleSlots.length > 0 && !eligibleSlots.includes(slotNumber)) {
+        res.status(403).json({
+          error: `Main Banner Video add-on can only be attached to your booked Main Banner image slot(s): #${eligibleSlots.join(', #')}.`,
+        });
+        return;
+      }
+      if (slotNumber === null && eligibleSlots.length > 0) {
+        slotNumber = eligibleSlots[0];
+      }
+    }
+
+    // Strict business rule: Up to 3 paid video_ad advertisers can run simultaneously.
+    if (format === 'video_ad') {
+      const sbCheck = getServerSupabaseClient();
+      if (sbCheck.configured && sbCheck.client) {
+        const remoteCamps = await listCampaignsFromSupabase();
+        if (remoteCamps.ok) db.campaigns = remoteCamps.campaigns;
+      }
+      const activeVideoAds = db.campaigns
+        .filter(
+          (c) =>
+            c.format === 'video_ad' &&
+            c.paymentStatus === 'paid' &&
+            ['active', 'paused', 'pending_review'].includes(c.status)
+        )
+        .sort((a, b) => a.endDate.localeCompare(b.endDate));
+      if (activeVideoAds.length >= MAX_VIDEO_AD_SLOTS) {
+        const earliest = activeVideoAds[0];
+        const daysLeft = calcDaysLeft(earliest.endDate) ?? 0;
+        res.status(409).json({
+          error: `All ${MAX_VIDEO_AD_SLOTS} Video Ad slots are currently occupied. Next slot opens after ${earliest.endDate} (${daysLeft} day${daysLeft === 1 ? '' : 's'} left).`,
+        });
+        return;
+      }
+    }
+
     const today = new Date().toISOString().slice(0, 10);
     const nextMonth = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
 
@@ -1142,13 +1553,33 @@ async function startServer() {
       updatedAt: new Date().toISOString(),
     };
 
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const ownerRes = await ensureUserInSupabase(user);
+      if (!ownerRes.ok) {
+        res.status(502).json({ error: `Could not sync advertiser account to Supabase: ${ownerRes.error}` });
+        return;
+      }
+      camp.advertiserId = ownerRes.userId;
+      const saved = await upsertCampaignInSupabase(camp);
+      if (!saved.ok) {
+        res.status(502).json({ error: `Could not save campaign in Supabase: ${saved.error}` });
+        return;
+      }
+      db.campaigns.unshift(saved.campaign);
+      logActivity(user.email, 'advertiser', 'CREATE_CAMPAIGN', `Created ${format} campaign "${saved.campaign.title}" (₹${requiredAmount})`);
+      saveDb(db);
+      res.status(201).json({ campaign: saved.campaign, requiredAmountInr: requiredAmount });
+      return;
+    }
+
     db.campaigns.unshift(camp);
     logActivity(user.email, 'advertiser', 'CREATE_CAMPAIGN', `Created ${format} campaign "${camp.title}" (₹${requiredAmount})`);
     saveDb(db);
     res.status(201).json({ campaign: camp, requiredAmountInr: requiredAmount });
   });
 
-  app.patch('/api/advertiser/campaigns/:id', requireAuth, (req: AuthedRequest, res) => {
+  app.patch('/api/advertiser/campaigns/:id', requireAuth, async (req: AuthedRequest, res) => {
     const db = getDb();
     const camp = db.campaigns.find((c) => c.id === req.params.id && c.advertiserId === req.session!.userId);
     if (!camp) {
@@ -1162,6 +1593,14 @@ async function startServer() {
       camp.status = 'active';
     }
     camp.updatedAt = new Date().toISOString();
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const saved = await upsertCampaignInSupabase(camp);
+      if (!saved.ok) {
+        res.status(502).json({ error: `Could not update campaign in Supabase: ${saved.error}` });
+        return;
+      }
+    }
     saveDb(db);
     res.json({ campaign: camp });
   });
@@ -1338,16 +1777,30 @@ async function startServer() {
     let serviceRequests = db.serviceRequests;
     const sb = getServerSupabaseClient();
     if (sb.configured && sb.client) {
-      try {
-        const { data: srRows, error: srErr } = await sb.client
-          .from('service_requests')
-          .select('*')
-          .order('created_at', { ascending: false });
-        if (!srErr && Array.isArray(srRows)) {
-          serviceRequests = srRows.map((row) => mapServiceRequestRow(row as Record<string, unknown>));
+      const [srRes, slotsRes, campRes, mediaRes, siteRes, usersRes] = await Promise.all([
+        sb.client.from('service_requests').select('*').order('created_at', { ascending: false }),
+        listBannerSlotsFromSupabase(),
+        listCampaignsFromSupabase(),
+        listMediaAssetsFromSupabase(),
+        loadSiteBundleFromSupabase(),
+        listUsersFromSupabase(),
+      ]);
+      if (!srRes.error && Array.isArray(srRes.data)) {
+        serviceRequests = srRes.data.map((row) => mapServiceRequestRow(row as Record<string, unknown>));
+      }
+      if (slotsRes.ok && slotsRes.slots.length > 0) db.mainBannerSlots = slotsRes.slots;
+      if (campRes.ok) db.campaigns = campRes.campaigns;
+      if (mediaRes.ok) db.mediaAssets = mediaRes.assets;
+      if (siteRes.ok && siteRes.exists) {
+        if (siteRes.bundle.content) db.siteContent = { ...db.siteContent, ...siteRes.bundle.content };
+        db.ownerVideoAds = siteRes.bundle.ownerVideoAds;
+      }
+      if (usersRes.ok) {
+        for (const ru of usersRes.users) {
+          if (!db.users.some((lu) => lu.id === ru.id || lu.email.toLowerCase() === ru.email.toLowerCase())) {
+            db.users.push(ru);
+          }
         }
-      } catch {
-        // Keep local mirror available if Supabase read is temporarily unavailable.
       }
     }
 
@@ -1396,7 +1849,7 @@ async function startServer() {
     });
   });
 
-  app.patch('/api/admin/campaigns/:id', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  app.patch('/api/admin/campaigns/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const db = getDb();
     const camp = db.campaigns.find((c) => c.id === req.params.id);
     if (!camp) {
@@ -1404,6 +1857,7 @@ async function startServer() {
       return;
     }
     const b = req.body ?? {};
+    let touchedSlot: typeof db.mainBannerSlots[number] | null = null;
     if (b.status && ['pending_payment', 'pending_review', 'active', 'paused', 'rejected', 'budget_exhausted', 'completed'].includes(b.status)) {
       if (b.status === 'active' && camp.paymentStatus !== 'paid') {
         res.status(402).json({
@@ -1415,11 +1869,11 @@ async function startServer() {
       if (camp.status === 'active' && camp.pricingModel !== 'monthly' && camp.remainingBalance <= 0 && camp.amountSpent === 0) {
         camp.remainingBalance = camp.budget;
       }
-      // If approved main_banner with slotNumber, assign to that slot if empty or requested
       if (camp.status === 'active' && camp.format === 'main_banner' && camp.slotNumber) {
         const slot = db.mainBannerSlots.find((s) => s.slotNumber === camp.slotNumber);
         if (slot && (!slot.campaignId || b.assignSlot)) {
           slot.campaignId = camp.id;
+          touchedSlot = slot;
         }
       }
     }
@@ -1439,18 +1893,50 @@ async function startServer() {
       }
     }
     camp.updatedAt = new Date().toISOString();
+
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const saved = await upsertCampaignInSupabase(camp);
+      if (!saved.ok) {
+        res.status(502).json({ error: `Could not update campaign in Supabase: ${saved.error}` });
+        return;
+      }
+      if (touchedSlot) {
+        const slotSaved = await upsertBannerSlotInSupabase(touchedSlot);
+        if (!slotSaved.ok) {
+          res.status(502).json({ error: `Campaign saved, but banner slot sync failed: ${slotSaved.error}` });
+          return;
+        }
+      }
+    }
+
     logActivity(req.session!.email, 'admin', 'UPDATE_CAMPAIGN', `Campaign "${camp.title}" -> status: ${camp.status}`);
     saveDb(db);
     res.json({ campaign: camp });
   });
 
-  app.delete('/api/admin/campaigns/:id', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  app.delete('/api/admin/campaigns/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const db = getDb();
     const target = db.campaigns.find((c) => c.id === req.params.id);
-    db.campaigns = db.campaigns.filter((c) => c.id !== req.params.id);
-    for (const slot of db.mainBannerSlots) {
-      if (slot.campaignId === req.params.id) slot.campaignId = null;
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      for (const slot of db.mainBannerSlots) {
+        if (slot.campaignId === req.params.id) {
+          slot.campaignId = null;
+          await upsertBannerSlotInSupabase(slot);
+        }
+      }
+      const del = await deleteCampaignInSupabase(req.params.id);
+      if (!del.ok) {
+        res.status(502).json({ error: `Could not delete campaign from Supabase: ${del.error}` });
+        return;
+      }
+    } else {
+      for (const slot of db.mainBannerSlots) {
+        if (slot.campaignId === req.params.id) slot.campaignId = null;
+      }
     }
+    db.campaigns = db.campaigns.filter((c) => c.id !== req.params.id);
     if (target) {
       logActivity(req.session!.email, 'admin', 'DELETE_CAMPAIGN', `Deleted campaign "${target.title}"`);
     }
@@ -1458,7 +1944,7 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.put('/api/admin/slots/:slotNumber', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  app.put('/api/admin/slots/:slotNumber', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const sn = Number(req.params.slotNumber);
     const db = getDb();
     const slot = db.mainBannerSlots.find((s) => s.slotNumber === sn);
@@ -1467,6 +1953,7 @@ async function startServer() {
       return;
     }
     const b = req.body ?? {};
+    let touchedCampaign: Campaign | null = null;
     if (b.campaignId === null || b.campaignId === '') {
       slot.campaignId = null;
     } else if (typeof b.campaignId === 'string') {
@@ -1483,6 +1970,8 @@ async function startServer() {
       }
       slot.campaignId = camp.id;
       camp.slotNumber = sn;
+      camp.updatedAt = new Date().toISOString();
+      touchedCampaign = camp;
     }
     if (b.fallbackTag !== undefined) slot.fallbackTag = String(b.fallbackTag).trim().slice(0, 100);
     if (b.fallbackHeading !== undefined) slot.fallbackHeading = String(b.fallbackHeading).trim().slice(0, 140);
@@ -1515,12 +2004,35 @@ async function startServer() {
     } else if (slot.fallbackImageUrl && VIDEO_EXT_PATTERN.test(slot.fallbackImageUrl)) {
       slot.fallbackMediaType = 'video';
     }
+
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      if (touchedCampaign) {
+        const cSaved = await upsertCampaignInSupabase(touchedCampaign);
+        if (!cSaved.ok) {
+          res.status(502).json({ error: `Could not update campaign slot in Supabase: ${cSaved.error}` });
+          return;
+        }
+      }
+      const saved = await upsertBannerSlotInSupabase(slot);
+      if (!saved.ok) {
+        res.status(502).json({ error: `Could not save banner slot in Supabase: ${saved.error}` });
+        return;
+      }
+      const idx = db.mainBannerSlots.findIndex((s) => s.slotNumber === sn);
+      if (idx !== -1) db.mainBannerSlots[idx] = saved.slot;
+      logActivity(req.session!.email, 'admin', 'UPDATE_BANNER_SLOT', `Updated main banner slot #${sn} in Supabase`);
+      saveDb(db);
+      res.json({ slot: saved.slot });
+      return;
+    }
+
     logActivity(req.session!.email, 'admin', 'UPDATE_BANNER_SLOT', `Updated main banner slot #${sn}`);
     saveDb(db);
     res.json({ slot });
   });
 
-  app.delete('/api/admin/slots/:slotNumber/clear', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  app.delete('/api/admin/slots/:slotNumber/clear', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const sn = Number(req.params.slotNumber);
     const db = getDb();
     const idx = db.mainBannerSlots.findIndex((s) => s.slotNumber === sn);
@@ -1530,18 +2042,30 @@ async function startServer() {
     }
     const defaults = createInitialSlots();
     const def = defaults.find((s) => s.slotNumber === sn);
-    if (def) {
-      db.mainBannerSlots[idx] = { ...def };
-    } else {
-      db.mainBannerSlots[idx].campaignId = null;
+    const nextSlot = def ? { ...def } : { ...db.mainBannerSlots[idx], campaignId: null };
+
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const saved = await upsertBannerSlotInSupabase(nextSlot);
+      if (!saved.ok) {
+        res.status(502).json({ error: `Could not reset banner slot in Supabase: ${saved.error}` });
+        return;
+      }
+      db.mainBannerSlots[idx] = saved.slot;
+      logActivity(req.session!.email, 'admin', 'RESET_BANNER_SLOT', `Reset main banner slot #${sn} to default in Supabase`);
+      saveDb(db);
+      res.json({ slot: saved.slot });
+      return;
     }
+
+    db.mainBannerSlots[idx] = nextSlot;
     logActivity(req.session!.email, 'admin', 'RESET_BANNER_SLOT', `Reset main banner slot #${sn} to default`);
     saveDb(db);
     res.json({ slot: db.mainBannerSlots[idx] });
   });
 
-  // Owner Fallback Video Ads (shown when no paid video ad is live)
-  app.post('/api/admin/owner-video-ads', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  // Owner Fallback Video Ads (persisted in existing public.site_content JSONB singleton id = 1)
+  app.post('/api/admin/owner-video-ads', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const b = req.body ?? {};
     const title = String(b.title ?? '').trim().slice(0, 120);
     const mediaUrl = String(b.mediaUrl ?? '').trim();
@@ -1575,14 +2099,37 @@ async function startServer() {
       createdAt: new Date().toISOString(),
     };
     const db = getDb();
-    db.ownerVideoAds.unshift(item);
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const bundleRes = await loadSiteBundleFromSupabase();
+      const baseContent = bundleRes.ok && bundleRes.bundle.content ? { ...db.siteContent, ...bundleRes.bundle.content } : db.siteContent;
+      const baseVideos = bundleRes.ok && bundleRes.exists ? bundleRes.bundle.ownerVideoAds : db.ownerVideoAds;
+      const nextVideos = [item, ...baseVideos];
+      const saved = await saveSiteBundleToSupabase({ content: baseContent, ownerVideoAds: nextVideos });
+      if (!saved.ok) {
+        res.status(502).json({ error: `Could not save owner video ad in Supabase: ${saved.error}` });
+        return;
+      }
+      db.siteContent = baseContent;
+      db.ownerVideoAds = nextVideos;
+    } else {
+      db.ownerVideoAds.unshift(item);
+    }
     logActivity(req.session!.email, 'admin', 'CREATE_OWNER_VIDEO_AD', `Added owner video ad "${item.title}"`);
     saveDb(db);
     res.status(201).json({ ownerVideoAd: item });
   });
 
-  app.patch('/api/admin/owner-video-ads/:id', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  app.patch('/api/admin/owner-video-ads/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const db = getDb();
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const bundleRes = await loadSiteBundleFromSupabase();
+      if (bundleRes.ok && bundleRes.exists) {
+        if (bundleRes.bundle.content) db.siteContent = { ...db.siteContent, ...bundleRes.bundle.content };
+        db.ownerVideoAds = bundleRes.bundle.ownerVideoAds;
+      }
+    }
     const item = db.ownerVideoAds.find((v) => v.id === req.params.id);
     if (!item) {
       res.status(404).json({ error: 'Owner video ad not found.' });
@@ -1608,31 +2155,80 @@ async function startServer() {
     }
     if (b.mediaType === 'video' || b.mediaType === 'image') item.mediaType = b.mediaType;
     if (typeof b.enabled === 'boolean') item.enabled = b.enabled;
+
+    if (sb.configured && sb.client) {
+      const saved = await saveSiteBundleToSupabase({ content: db.siteContent, ownerVideoAds: db.ownerVideoAds });
+      if (!saved.ok) {
+        res.status(502).json({ error: `Could not update owner video ad in Supabase: ${saved.error}` });
+        return;
+      }
+    }
     saveDb(db);
     res.json({ ownerVideoAd: item });
   });
 
-  app.delete('/api/admin/owner-video-ads/:id', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  app.delete('/api/admin/owner-video-ads/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const db = getDb();
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const bundleRes = await loadSiteBundleFromSupabase();
+      if (bundleRes.ok && bundleRes.exists) {
+        if (bundleRes.bundle.content) db.siteContent = { ...db.siteContent, ...bundleRes.bundle.content };
+        db.ownerVideoAds = bundleRes.bundle.ownerVideoAds;
+      }
+    }
     const target = db.ownerVideoAds.find((v) => v.id === req.params.id);
     if (!target) {
       res.status(404).json({ error: 'Owner video ad not found.' });
       return;
     }
-    db.ownerVideoAds = db.ownerVideoAds.filter((v) => v.id !== req.params.id);
+    const nextVideos = db.ownerVideoAds.filter((v) => v.id !== req.params.id);
+    if (sb.configured && sb.client) {
+      const saved = await saveSiteBundleToSupabase({ content: db.siteContent, ownerVideoAds: nextVideos });
+      if (!saved.ok) {
+        res.status(502).json({ error: `Could not delete owner video ad from Supabase: ${saved.error}` });
+        return;
+      }
+    }
+    db.ownerVideoAds = nextVideos;
     logActivity(req.session!.email, 'admin', 'DELETE_OWNER_VIDEO_AD', `Deleted owner video ad "${target.title}"`);
     saveDb(db);
     res.json({ ok: true });
   });
 
-  // Delete Media Asset from Library (+ local disk file if unreferenced)
-  app.delete('/api/admin/media/:id', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  // Delete Media Asset from Library (+ Supabase Storage adwafa-media bucket or local disk if unreferenced)
+  app.delete('/api/admin/media/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const db = getDb();
-    const asset = db.mediaAssets.find((m) => m.id === req.params.id);
+    const sb = getServerSupabaseClient();
+    let asset: MediaAsset | null | undefined = null;
+
+    if (sb.configured && sb.client) {
+      const [assetRes, slotsRes, campRes, siteRes] = await Promise.all([
+        getMediaAssetByIdFromSupabase(req.params.id),
+        listBannerSlotsFromSupabase(),
+        listCampaignsFromSupabase(),
+        loadSiteBundleFromSupabase(),
+      ]);
+      if (!assetRes.ok) {
+        res.status(502).json({ error: `Could not query media_assets in Supabase: ${assetRes.error}` });
+        return;
+      }
+      asset = assetRes.asset;
+      if (slotsRes.ok && slotsRes.slots.length > 0) db.mainBannerSlots = slotsRes.slots;
+      if (campRes.ok) db.campaigns = campRes.campaigns;
+      if (siteRes.ok && siteRes.exists) {
+        if (siteRes.bundle.content) db.siteContent = { ...db.siteContent, ...siteRes.bundle.content };
+        db.ownerVideoAds = siteRes.bundle.ownerVideoAds;
+      }
+    } else {
+      asset = db.mediaAssets.find((m) => m.id === req.params.id) || null;
+    }
+
     if (!asset) {
       res.status(404).json({ error: 'Media asset not found.' });
       return;
     }
+
     const url = asset.fileUrl;
     const stillUsed =
       db.campaigns.some((c) => c.mediaUrl === url || c.thumbnailUrl === url) ||
@@ -1640,6 +2236,14 @@ async function startServer() {
       db.ownerVideoAds.some((v) => v.mediaUrl === url) ||
       db.siteContent.logoUrl === url ||
       db.upiConfig.customQrUrl === url;
+
+    if (sb.configured && sb.client) {
+      const delRes = await deleteMediaAssetInSupabase(req.params.id);
+      if (!delRes.ok) {
+        res.status(502).json({ error: `Could not delete media_assets row from Supabase: ${delRes.error}` });
+        return;
+      }
+    }
 
     db.mediaAssets = db.mediaAssets.filter((m) => m.id !== req.params.id);
     let fileDeleted = false;
@@ -1654,6 +2258,9 @@ async function startServer() {
           // Leave metadata deleted even if unlink failed
         }
       }
+    } else if (!stillUsed && url.includes('/storage/v1/object/public/adwafa-media/')) {
+      const rm = await deleteFromSupabaseStorageByUrl(url);
+      fileDeleted = rm.deleted;
     }
     logActivity(req.session!.email, 'admin', 'DELETE_MEDIA_ASSET', `Deleted media "${asset.fileName}"`);
     saveDb(db);
@@ -1710,8 +2317,16 @@ async function startServer() {
     res.json({ pricing: db.pricing });
   });
 
-  app.put('/api/admin/content', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  app.put('/api/admin/content', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const db = getDb();
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const bundleRes = await loadSiteBundleFromSupabase();
+      if (bundleRes.ok && bundleRes.exists) {
+        if (bundleRes.bundle.content) db.siteContent = { ...db.siteContent, ...bundleRes.bundle.content };
+        db.ownerVideoAds = bundleRes.bundle.ownerVideoAds;
+      }
+    }
     const stringKeys: Array<keyof typeof db.siteContent> = [
       'brandName',
       'tagline',
@@ -1753,6 +2368,13 @@ async function startServer() {
     }
     if (typeof req.body?.logoHeightPx === 'number' && Number.isFinite(req.body.logoHeightPx)) {
       db.siteContent.logoHeightPx = Math.max(24, Math.min(64, Math.round(req.body.logoHeightPx)));
+    }
+    if (sb.configured && sb.client) {
+      const saved = await saveSiteBundleToSupabase({ content: db.siteContent, ownerVideoAds: db.ownerVideoAds });
+      if (!saved.ok) {
+        res.status(502).json({ error: `Could not save site content in Supabase: ${saved.error}` });
+        return;
+      }
     }
     logActivity(req.session!.email, 'admin', 'UPDATE_CMS_CONTENT', 'Updated public website CMS & brand logo settings.');
     saveDb(db);
@@ -1838,6 +2460,7 @@ async function startServer() {
         camp.paymentStatus = 'unpaid';
         camp.status = 'pending_payment';
         camp.updatedAt = new Date().toISOString();
+        void upsertCampaignInSupabase(camp);
       }
     }
     const inv = db.invoices.find((i) => i.paymentId === payment.id);
@@ -2056,6 +2679,9 @@ async function startServer() {
   const port = Number(process.env.PORT || 3000);
   app.listen(port, '0.0.0.0', () => {
     console.log(`ADWAFA platform listening on http://0.0.0.0:${port}`);
+    void syncLocalUsersAndHydrateFromSupabase().catch((err) => {
+      console.error('Supabase initial hydration warning:', err instanceof Error ? err.message : err);
+    });
   });
 }
 

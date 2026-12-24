@@ -156,6 +156,23 @@ export const INITIAL_UPI_CONFIG: UpiPaymentConfig = {
     'Scan the QR code above using PhonePe, Google Pay, Paytm, BHIM, or any UPI app and pay the exact amount. After completing payment, enter your 12-digit UTR / Transaction ID below for Owner verification.',
 };
 
+const SUPABASE_MEDIA_BASE =
+  'https://yvhjeexesqsgnmanhafa.supabase.co/storage/v1/object/public/adwafa-media';
+
+export const INITIAL_OWNER_VIDEO_ADS: OwnerVideoAd[] = [
+  {
+    id: 'ovd_4046e3f9b1f9',
+    title: 'Best Advertisement Platform in India',
+    description: '',
+    mediaUrl: `${SUPABASE_MEDIA_BASE}/e814ccdd-909d-4da8-addc-3a9edf22f32f.mp4`,
+    mediaType: 'video',
+    targetWebsiteUrl: '/contact',
+    ctaLabel: 'Visit Website',
+    enabled: true,
+    createdAt: '2026-12-24T16:27:00.372Z',
+  },
+];
+
 export function createInitialSlots(): MainBannerSlot[] {
   return [
     {
@@ -164,10 +181,11 @@ export function createInitialSlots(): MainBannerSlot[] {
       fallbackTag: 'Slot 01 · Main Banner Available',
       fallbackHeading: 'Put Your Brand in Slide Slot #01',
       fallbackDescription:
-        'Book this independent homepage slider slot starting at ₹2,999/month or ₹3.00 per verified click. Ideal for flagship product launches.',
+        'Book this independent homepage slider slot starting at ₹2,999/month or ₹3.00 per verified click.',
       fallbackCtaLabel: 'Book Slot #01',
       fallbackCtaPath: '/banner-ads',
-      fallbackImageUrl: '/src/assets/images/adwafa_slide_banner_bg_1797869896858.jpg',
+      fallbackImageUrl: `${SUPABASE_MEDIA_BASE}/a88f083d-05ca-412e-bee4-3e501d8bc465.png`,
+      fallbackMediaType: 'image',
     },
     {
       slotNumber: 2,
@@ -179,6 +197,7 @@ export function createInitialSlots(): MainBannerSlot[] {
       fallbackCtaLabel: 'Explore Video Ads',
       fallbackCtaPath: '/video-ads',
       fallbackImageUrl: '/src/assets/images/adwafa_ai_video_studio_1797869897374.jpg',
+      fallbackMediaType: 'image',
     },
     {
       slotNumber: 3,
@@ -186,10 +205,11 @@ export function createInitialSlots(): MainBannerSlot[] {
       fallbackTag: 'Slot 03 · YouTube & Instagram Ads',
       fallbackHeading: 'Scale Reach on YouTube & Instagram',
       fallbackDescription:
-        'Launch structured Reels, Shorts, and In-Stream ad campaigns tailored for qualified traffic, leads, and brand recall.',
+        'Launch structured Reels, Shorts, and In-Stream ad campaigns tailored for qualified traffic.',
       fallbackCtaLabel: 'View Social Ads',
       fallbackCtaPath: '/social-ads',
-      fallbackImageUrl: '/src/assets/images/adwafa_social_video_ads_1797869897391.jpg',
+      fallbackImageUrl: `${SUPABASE_MEDIA_BASE}/7620c6d7-7eeb-42e2-aa92-c240de75ba68.png`,
+      fallbackMediaType: 'image',
     },
     {
       slotNumber: 4,
@@ -197,32 +217,35 @@ export function createInitialSlots(): MainBannerSlot[] {
       fallbackTag: 'Slot 04 · AI Video Studio',
       fallbackHeading: 'AI Video Creation Starting ₹3,000',
       fallbackDescription:
-        'Turn your script, product photos, or offer brief into scroll-stopping commercial ad creatives ready for every platform.',
+        'Turn your script, product photos, or offer brief into commercial ad creatives.',
       fallbackCtaLabel: 'Order AI Video',
       fallbackCtaPath: '/ai-video-creation',
       fallbackImageUrl: '/src/assets/images/hero_adsco_campaign_1796916788314.jpg',
+      fallbackMediaType: 'image',
     },
     {
       slotNumber: 5,
       campaignId: null,
-      fallbackTag: 'Slot 05 · Small Banner CPC',
+      fallbackTag: 'Slot 05 · Display Banner CPC',
       fallbackHeading: 'Small Banner Ads From ₹1.50 Per Click',
       fallbackDescription:
-        'Cost-effective rectangular banner placements designed for steady website clicks at ₹999/month or ₹1.50 CPC.',
+        'Cost-effective rectangular banner placements designed for steady website clicks.',
       fallbackCtaLabel: 'Book Small Banner',
       fallbackCtaPath: '/small-banner-ads',
-      fallbackImageUrl: '/src/assets/images/banner_performance_ads_1796916788281.jpg',
+      fallbackImageUrl: `${SUPABASE_MEDIA_BASE}/3d7fe94e-a3d7-4f80-b0da-ff1b18070f55.png`,
+      fallbackMediaType: 'image',
     },
     {
       slotNumber: 6,
       campaignId: null,
       fallbackTag: 'Slot 06 · Sponsored Reminders',
-      fallbackHeading: 'Frequency-Controlled Sponsored Reminders',
+      fallbackHeading: '2-Minute Repeating Sponsored Reminders',
       fallbackDescription:
-        'Non-intrusive floating recommendations capped per session so your message stays memorable starting ₹1,999/month or ₹2.00 CPC.',
+        'Floating recommendations that reappear every 2 minutes starting ₹1,999/month or ₹2.00 CPC.',
       fallbackCtaLabel: 'Explore Reminders',
       fallbackCtaPath: '/sponsored-ads',
-      fallbackImageUrl: '/src/assets/images/portfolio_saas_enterprise_1796916789285.jpg',
+      fallbackImageUrl: `${SUPABASE_MEDIA_BASE}/e5b8b6e6-125e-4a36-b00e-af3b7d5e26b7.mp4`,
+      fallbackMediaType: 'video',
     },
   ];
 }
@@ -241,7 +264,7 @@ function createInitialDb(): AdwafaDatabase {
     invoices: [],
     inquiries: [],
     mediaAssets: [],
-    ownerVideoAds: [],
+    ownerVideoAds: structuredClone(INITIAL_OWNER_VIDEO_ADS),
     activityLogs: [],
     invoiceCounter: 1001,
   };
