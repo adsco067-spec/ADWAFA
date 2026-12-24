@@ -24,17 +24,21 @@ export function AdwafaAuthPages({ mode, onNavigate }: AdwafaAuthPagesProps) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const refreshAdminStatus = () => {
+    fetch('/api/auth/admin-status')
+      .then((r) => r.json())
+      .then((j) => {
+        setAdminNeedsBootstrap(Boolean(j.needsBootstrap));
+        setHasEnvPasscode(Boolean(j.hasEnvPasscode));
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     if (mode === 'admin-login') {
-      fetch('/api/auth/admin-status')
-        .then((r) => r.json())
-        .then((j) => {
-          setAdminNeedsBootstrap(Boolean(j.needsBootstrap));
-          setHasEnvPasscode(Boolean(j.hasEnvPasscode));
-        })
-        .catch(() => {});
+      refreshAdminStatus();
     }
-  }, [mode]);
+  }, [mode, showReset]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -189,6 +193,25 @@ export function AdwafaAuthPages({ mode, onNavigate }: AdwafaAuthPagesProps) {
             />
           )}
 
+          {mode === 'admin-login' && showReset && !hasEnvPasscode && (
+            <div className="p-3 rounded-lg bg-amber-950/60 border border-amber-700 text-xs text-amber-100 space-y-2">
+              <div>
+                <strong>Setup needed:</strong> <code className="font-mono-num">ADMIN_PASSCODE</code> is not set in AI Studio <strong>Secrets</strong> yet.
+              </div>
+              <div className="text-amber-200/90">
+                1. Add <code className="font-mono-num">ADMIN_PASSCODE</code> in AI Studio Secrets.<br />
+                2. Restart/reopen preview and click <strong>Check Again</strong> below.
+              </div>
+              <button
+                type="button"
+                onClick={refreshAdminStatus}
+                className="px-2.5 py-1 rounded bg-amber-700/60 hover:bg-amber-700 text-white text-[11px] font-semibold cursor-pointer"
+              >
+                Check Again
+              </button>
+            </div>
+          )}
+
           {error && (
             <div className="p-3 rounded-lg bg-red-950/60 border border-red-800 text-xs text-red-200">
               {error}
@@ -197,7 +220,7 @@ export function AdwafaAuthPages({ mode, onNavigate }: AdwafaAuthPagesProps) {
 
           <button
             type="submit"
-            disabled={submitting || (showReset && !hasEnvPasscode)}
+            disabled={submitting}
             className="w-full py-2.5 rounded-lg bg-[#FF5A1F] hover:bg-[#E04810] disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
           >
             {submitting
