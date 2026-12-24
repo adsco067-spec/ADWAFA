@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { useAuth } from '../lib/authContext';
 import { BrandLogo } from '../components/BrandLogo';
+import { PasswordInput } from '../components/PasswordInput';
 
 interface AdwafaAuthPagesProps {
   mode: 'login' | 'register' | 'admin-login';
@@ -158,17 +159,17 @@ export function AdwafaAuthPages({ mode, onNavigate }: AdwafaAuthPagesProps) {
 
           {mode === 'admin-login' && showReset ? (
             <>
-              <input
+              <PasswordInput
+                dark
                 required
-                type="password"
                 placeholder="Recovery Passcode (ADMIN_PASSCODE) *"
                 value={recoveryPasscode}
                 onChange={(e) => setRecoveryPasscode(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-lg bg-[#0D0E12] border border-neutral-700 text-sm text-white focus:outline-none focus:border-[#FF5A1F]"
               />
-              <input
+              <PasswordInput
+                dark
                 required
-                type="password"
                 minLength={8}
                 placeholder="New Owner Password (min 8 chars) *"
                 value={newPassword}
@@ -177,9 +178,9 @@ export function AdwafaAuthPages({ mode, onNavigate }: AdwafaAuthPagesProps) {
               />
             </>
           ) : (
-            <input
+            <PasswordInput
+              dark
               required
-              type="password"
               minLength={mode === 'register' || adminNeedsBootstrap ? 8 : 1}
               placeholder={mode === 'register' || adminNeedsBootstrap ? 'Password (min 8 chars) *' : 'Password *'}
               value={password}

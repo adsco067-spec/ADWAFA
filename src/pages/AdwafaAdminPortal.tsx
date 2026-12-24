@@ -36,6 +36,7 @@ import { useAuth } from '../lib/authContext';
 import { BrandLogo, DEFAULT_LOGO_ALT, DEFAULT_LOGO_HEIGHT, DEFAULT_LOGO_URL } from '../components/BrandLogo';
 import { ResilientImage } from '../components/ResilientImage';
 import { UpiPaymentPanel } from '../components/UpiPaymentPanel';
+import { PasswordInput } from '../components/PasswordInput';
 import { extractIndianMobile10, UPI_HANDLES } from '../lib/upi';
 import { formatInr, formatInrSmart, formatPerDay, getAdTimingInfo } from '../lib/formatters';
 import type {
@@ -2127,31 +2128,28 @@ export function AdwafaAdminPortal({ onNavigate, onPublicRefresh }: { onNavigate:
                       </p>
                     </div>
                     <form onSubmit={changeAdminPassword} className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                      <input
+                      <PasswordInput
                         required
-                        type="password"
                         placeholder="Current Password (or ADMIN_PASSCODE)"
                         value={currentPassword}
                         onChange={(e) => setCurrentPassword(e.target.value)}
-                        className="px-3.5 py-2.5 rounded-lg border border-neutral-300"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-neutral-300"
                       />
-                      <input
+                      <PasswordInput
                         required
-                        type="password"
                         minLength={8}
                         placeholder="New Password (min 8 chars)"
                         value={newAdminPassword}
                         onChange={(e) => setNewAdminPassword(e.target.value)}
-                        className="px-3.5 py-2.5 rounded-lg border border-neutral-300"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-neutral-300"
                       />
-                      <input
+                      <PasswordInput
                         required
-                        type="password"
                         minLength={8}
                         placeholder="Confirm New Password"
                         value={confirmAdminPassword}
                         onChange={(e) => setConfirmAdminPassword(e.target.value)}
-                        className="px-3.5 py-2.5 rounded-lg border border-neutral-300"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-neutral-300"
                       />
                       <div className="sm:col-span-3">
                         <button
