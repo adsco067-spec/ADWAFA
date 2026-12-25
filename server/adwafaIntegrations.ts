@@ -26,7 +26,7 @@ export function getAdwafaIntegrationStatus(): IntegrationStatus {
       message:
         hasRazorpayKey && hasRazorpaySecret
           ? 'Razorpay server-side order creation & HMAC signature verification enabled (CONFIGURATION REQUIRED for live webhook secret if unset).'
-          : 'CONFIGURATION REQUIRED: Razorpay credentials not set. Add RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, and RAZORPAY_WEBHOOK_SECRET in server environment variables to enable live Razorpay Checkout and webhooks.',
+          : 'Online Razorpay payment is not configured yet. Add RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, and RAZORPAY_WEBHOOK_SECRET in server environment variables to activate it later. Direct UPI / Bank UTR payment remains available.',
       envVars: ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'],
     },
     cloudStorage: {
@@ -35,7 +35,7 @@ export function getAdwafaIntegrationStatus(): IntegrationStatus {
         ? 'Persistent Supabase Storage (adwafa-media bucket) active for image and video uploads.'
         : hasCloudStorage
           ? 'External cloud media storage credentials detected.'
-          : 'Uploads save to server/uploads on local disk (temporary across sandbox restarts). Connect Supabase Storage for permanent cloud uploads.',
+          : 'Uploads save to server/uploads on local disk (temporary across restarts). Connect Supabase Storage for permanent cloud uploads.',
       envVars: ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'CLOUDINARY_URL'],
     },
     botProtection: {
@@ -53,7 +53,11 @@ export async function createRazorpayOrder(params: {
   const keyId = process.env.RAZORPAY_KEY_ID?.trim();
   const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
   if (!keyId || !keySecret) {
-    return { ok: false, error: 'Razorpay credentials (RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET) are not configured on the server.' };
+    return {
+      ok: false,
+      error:
+        'Online Razorpay payment is not configured yet. Please use Direct UPI / Bank UTR transfer or contact ADWAFA support.',
+    };
   }
 
   const amountPaise = Math.round(params.amountInr * 100);

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { UpiPaymentPanel } from '../components/UpiPaymentPanel';
 import { formatInr, formatPerDay } from '../lib/formatters';
+import { apiUrl } from '../lib/api';
 import {
   buildPaymentWhatsAppMessage,
   buildWhatsAppUrl,
@@ -137,7 +138,7 @@ export function PayPage({ data, onNavigate }: PayPageProps) {
         .filter(Boolean)
         .join('\n');
 
-      const resp = await fetch('/api/public/inquiries', {
+      const resp = await fetch(apiUrl('/api/public/inquiries'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -178,7 +179,7 @@ export function PayPage({ data, onNavigate }: PayPageProps) {
 
     setSubmitting(true);
     try {
-      const resp = await fetch('/api/public/payments/upi-submit', {
+      const resp = await fetch(apiUrl('/api/public/payments/upi-submit'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

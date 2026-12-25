@@ -121,3 +121,76 @@ export async function deleteFromSupabaseStorageByUrl(
   }
   return { ok: true, deleted: true };
 }
+
+export async function createSignedUploadUrlForSupabase(params: {
+  objectName: string;
+}): Promise<
+  | { ok: true; signedUrl: string; token: string; objectName: string; publicUrl: string; storagePath: string }
+  | { ok: false; error: string }
+> {
+  const sb = getServerSupabaseClient();
+  if (!sb.configured || !sb.client) {
+    return { ok: false, error: sb.error || 'Supabase server client not configured.' };
+  }
+
+  const bucketReady = await ensurePublicMediaBucket();
+  if (!bucketReady.ok) {
+    return bucketReady;
+  }
+
+  const { data, error } = await sb.client.storage
+    .from(SUPABASE_MEDIA_BUCKET)
+    .createSignedUploadUrl(params.objectName);
+
+  if (error || !data?.signedUrl || !data?.token) {
+    return { ok: false, error: error?.message || 'Could not create signed Supabase upload URL.' };
+  }
+
+  const { data: pub } = sb.client.storage.from(SUPABASE_MEDIA_BUCKET).getPublicUrl(params.objectName);
+  if (!pub?.publicUrl) {
+    return { ok: false, error: 'Supabase Storage did not return a public URL.' };
+  }
+
+  return {
+    ok: true,
+    signedUrl: data.signedUrl,
+    token: data.token,
+    objectName: params.objectName,
+    publicUrl: pub.publicUrl,
+    storagePath: `${SUPABASE_MEDIA_BUCKET}/${params.objectName}`,
+  };
+}
+
+export async function checkSupabaseStorageObjectExists(objectName: string): Promise<{
+  ok: boolean;
+  exists: boolean;
+  sizeBytes?: number;
+  error?: string;
+}> {
+  if (!objectName || objectName.includes('..') || objectName.includes('\\') || objectName.includes('/')) {
+    return { ok: false, exists: false, error: 'Invalid storage object name.' };
+  }
+  const sb = getServerSupabaseClient();
+  if (!sb.configured || !sb.client) {
+    return { ok: false, exists: false, error: sb.error || 'Supabase server client not configured.' };
+  }
+  const { data, error } = await sb.client.storage
+    .from(SUPABASE_MEDIA_BUCKET)
+    .list('', { search: objectName, limit: 10 });
+  if (error) {
+    return { ok: false, exists: false, error: error.message };
+  }
+  const found = Array.isArray(data) ? data.find((item) => item.name === objectName) : undefined;
+  if (!found) {
+    return { ok: true, exists: false };
+  }
+  const metaSize =
+    found.metadata && typeof found.metadata === 'object' && 'size' in found.metadata
+      ? Number((found.metadata as { size?: unknown }).size)
+      : undefined;
+  return {
+    ok: true,
+    exists: true,
+    sizeBytes: Number.isFinite(metaSize) ? metaSize : undefined,
+  };
+}

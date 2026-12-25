@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { apiUrl, SIGNED_UPLOAD_THRESHOLD_BYTES, uploadLargeMediaViaSignedUrl } from '../lib/api';
 import {
   Bar,
   BarChart,
@@ -194,10 +195,26 @@ export function AdwafaAdminPortal({ onNavigate, onPublicRefresh }: { onNavigate:
           : 'Image size must be 10 MB or less.',
       });
     }
+    if (file.size > SIGNED_UPLOAD_THRESHOLD_BYTES) {
+      setUploadProgress(0);
+      return uploadLargeMediaViaSignedUrl({
+        file,
+        title,
+        authFetch,
+        onProgress: (pct) => setUploadProgress(pct),
+      }).then((result) => {
+        if (result.asset) {
+          setTimeout(() => setUploadProgress(null), 600);
+        } else {
+          setUploadProgress(null);
+        }
+        return result;
+      });
+    }
     return new Promise((resolve) => {
       setUploadProgress(0);
       const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/api/upload-binary');
+      xhr.open('POST', apiUrl('/api/upload-binary'));
       if (token) {
         xhr.setRequestHeader('Authorization', `Bearer ${token}`);
       }

@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext';
+import { SIGNED_UPLOAD_THRESHOLD_BYTES, uploadLargeMediaViaSignedUrl } from '../lib/api';
 import { BrandLogo } from '../components/BrandLogo';
 import { ResilientImage } from '../components/ResilientImage';
 import { UpiPaymentPanel } from '../components/UpiPaymentPanel';
@@ -155,23 +156,30 @@ export function AdvertiserDashboard({ onNavigate, onPublicRefresh }: { onNavigat
     setUploading(true);
     setNotice(null);
     try {
-      const resp = await authFetch('/api/upload-binary', {
-        method: 'POST',
-        headers: {
-          'Content-Type': file.type || 'application/octet-stream',
-          'X-File-Name': encodeURIComponent(file.name),
-        },
-        body: file,
-      });
-      const text = await resp.text();
       let json: { asset?: { fileUrl: string; mediaType: 'image' | 'video'; fileName: string }; error?: string } = {};
-      try {
-        json = JSON.parse(text);
-      } catch {
-        json = { error: `Upload failed (HTTP ${resp.status}).` };
+      if (file.size > SIGNED_UPLOAD_THRESHOLD_BYTES) {
+        json = await uploadLargeMediaViaSignedUrl({ file, authFetch });
+      } else {
+        const resp = await authFetch('/api/upload-binary', {
+          method: 'POST',
+          headers: {
+            'Content-Type': file.type || 'application/octet-stream',
+            'X-File-Name': encodeURIComponent(file.name),
+          },
+          body: file,
+        });
+        const text = await resp.text();
+        try {
+          json = JSON.parse(text);
+        } catch {
+          json = { error: `Upload failed (HTTP ${resp.status}).` };
+        }
+        if (!resp.ok) {
+          json = { error: json.error || `Upload failed (HTTP ${resp.status}).` };
+        }
       }
-      if (!resp.ok || !json.asset) {
-        setNotice({ type: 'err', msg: json.error || `Upload failed (HTTP ${resp.status}).` });
+      if (!json.asset) {
+        setNotice({ type: 'err', msg: json.error || 'Upload failed.' });
       } else if (
         form.format === 'main_banner' &&
         json.asset.mediaType === 'video' &&
@@ -1037,7 +1045,7 @@ export function AdvertiserDashboard({ onNavigate, onPublicRefresh }: { onNavigat
               compact
             />
 
-            {data?.integrations.razorpay.configured && (
+            {data?.integrations.razorpay.configured ? (
               <button
                 type="button"
                 disabled={payingBusy}
@@ -1046,6 +1054,10 @@ export function AdvertiserDashboard({ onNavigate, onPublicRefresh }: { onNavigat
               >
                 {payingBusy ? 'Opening Razorpay...' : 'Or Pay Securely With Razorpay'}
               </button>
+            ) : (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                <strong>Online Razorpay payment is not configured yet.</strong> Please pay using Direct UPI QR / Bank transfer above and submit your UTR reference below for Owner verification.
+              </div>
             )}
 
             <form onSubmit={handleManualPay} className="space-y-3 pt-3 border-t border-neutral-200">

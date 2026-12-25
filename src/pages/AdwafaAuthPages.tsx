@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { useAuth } from '../lib/authContext';
+import { apiUrl } from '../lib/api';
 import { BrandLogo } from '../components/BrandLogo';
 import { PasswordInput } from '../components/PasswordInput';
 
@@ -25,7 +26,7 @@ export function AdwafaAuthPages({ mode, onNavigate }: AdwafaAuthPagesProps) {
   const [error, setError] = useState<string | null>(null);
 
   const refreshAdminStatus = () => {
-    fetch('/api/auth/admin-status')
+    fetch(apiUrl('/api/auth/admin-status'))
       .then((r) => r.json())
       .then((j) => {
         setAdminNeedsBootstrap(Boolean(j.needsBootstrap));
@@ -61,7 +62,7 @@ export function AdwafaAuthPages({ mode, onNavigate }: AdwafaAuthPagesProps) {
         }
       }
 
-      const resp = await fetch(endpoint, {
+      const resp = await fetch(apiUrl(endpoint), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

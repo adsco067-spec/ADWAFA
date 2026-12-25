@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { AuthProvider, useAuth } from './lib/authContext';
+import { apiUrl } from './lib/api';
 import { applyRouteSeo, normalizeAppPath } from './lib/seo';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
@@ -145,18 +146,23 @@ function AppRouter() {
       const timer = window.setTimeout(() => controller.abort(), 12_000);
       try {
         if (attempt > 1) setRetrying(true);
-        const resp = await fetch('/api/public/site-data', { signal: controller.signal });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const resp = await fetch(apiUrl('/api/public/site-data'), { signal: controller.signal });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`.trim());
+        const contentType = resp.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+          throw new Error(`Expected JSON from /api/public/site-data but received ${contentType || 'unknown content-type'}`);
+        }
         setPublicData((await resp.json()) as PublicSiteData);
         setError(null);
         setRetrying(false);
         return;
-      } catch {
+      } catch (err) {
         if (attempt < maxAttempts) {
           await new Promise((resolve) => window.setTimeout(resolve, attempt * 1500));
         } else {
+          console.error('ADWAFA site-data load failed:', err instanceof Error ? err.message : err);
           setRetrying(false);
-          setError('ADWAFA is temporarily unavailable while the server restarts or wakes up. Please tap Retry in a moment.');
+          setError('ADWAFA is temporarily unable to reach the server. Please tap Retry in a moment.');
         }
       } finally {
         window.clearTimeout(timer);

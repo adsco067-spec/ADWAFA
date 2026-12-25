@@ -270,12 +270,22 @@ function createInitialDb(): AdwafaDatabase {
   };
 }
 
+export function isServerlessRuntime(): boolean {
+  return Boolean(
+    process.env.NETLIFY ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ||
+      process.env.LAMBDA_TASK_ROOT ||
+      process.env.VERCEL
+  );
+}
+
 let cachedDb: AdwafaDatabase | null = null;
 
 export function getDb(): AdwafaDatabase {
   if (cachedDb) return cachedDb;
+  const serverless = isServerlessRuntime();
   try {
-    if (!fs.existsSync(DATA_DIR)) {
+    if (!serverless && !fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
     if (fs.existsSync(DATA_FILE)) {
@@ -323,16 +333,25 @@ export function getDb(): AdwafaDatabase {
     console.error('Error loading ADWAFA database, initializing clean state:', err);
   }
   cachedDb = createInitialDb();
-  saveDb(cachedDb);
+  if (!serverless) {
+    saveDb(cachedDb);
+  }
   return cachedDb;
 }
 
 export function saveDb(db: AdwafaDatabase): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  const tmpFile = `${DATA_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
-  fs.renameSync(tmpFile, DATA_FILE);
   cachedDb = db;
+  if (isServerlessRuntime()) {
+    return;
+  }
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmpFile = `${DATA_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
+    fs.renameSync(tmpFile, DATA_FILE);
+  } catch (err) {
+    console.warn('Skipping local JSON persistence (read-only filesystem):', err instanceof Error ? err.message : err);
+  }
 }

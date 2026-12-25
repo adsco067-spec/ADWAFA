@@ -1,3 +1,5 @@
+import { apiUrl } from './api';
+
 export function formatInr(amount: number, decimals = 0): string {
   const num = Number.isFinite(amount) ? amount : 0;
   return new Intl.NumberFormat('en-IN', {
@@ -103,7 +105,7 @@ export function getAdTimingInfo(endDate?: string | null): {
 
 export function trackAdEvent(campaignId: string, eventType: 'impression' | 'click' | 'video_view'): void {
   if (!campaignId) return;
-  fetch('/api/track', {
+  fetch(apiUrl('/api/track'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     keepalive: true,

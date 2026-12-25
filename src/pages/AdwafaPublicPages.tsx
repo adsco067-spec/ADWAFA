@@ -17,6 +17,7 @@ import { SlidingBannerCarousel } from '../components/SlidingBannerCarousel';
 import { ResilientImage } from '../components/ResilientImage';
 import { LargeVideoShowcase } from '../components/LargeVideoShowcase';
 import { formatInrSmart, formatPerDay, getAdTimingInfo, toSafeHttpUrl, trackAdEvent } from '../lib/formatters';
+import { apiUrl } from '../lib/api';
 import {
   buildInquiryWhatsAppMessage,
   buildServiceBriefWhatsAppMessage,
@@ -519,7 +520,7 @@ function ServiceBriefPage({
     setNotice(null);
     const snapshotWaUrl = liveWaUrl;
     try {
-      const resp = await fetch('/api/public/service-requests', {
+      const resp = await fetch(apiUrl('/api/public/service-requests'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...form, serviceType, budgetInr: Number(form.budgetInr || startingPrice) }),
@@ -800,7 +801,7 @@ export function ContactPage({ data }: CommonPageProps) {
     setState(null);
     const snapshotWaUrl = liveWaUrl;
     try {
-      const resp = await fetch('/api/public/inquiries', {
+      const resp = await fetch(apiUrl('/api/public/inquiries'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(form),
