@@ -18,7 +18,13 @@ export interface SessionPayload {
   exp: number;
 }
 
-const revokedTokens = new Set<string>();
+const revokedTokens = new Map<string, number>();
+
+function pruneRevokedTokens(now = Date.now()): void {
+  for (const [jti, exp] of revokedTokens.entries()) {
+    if (now > exp) revokedTokens.delete(jti);
+  }
+}
 
 export function hashPassword(password: string, salt?: string): { hash: string; salt: string } {
   const actualSalt = salt ?? crypto.randomBytes(16).toString('hex');
@@ -70,8 +76,9 @@ export function verifySessionToken(token: string): SessionPayload | null {
 
 export function revokeSessionToken(token: string): void {
   const payload = verifySessionToken(token);
-  if (payload?.jti) {
-    revokedTokens.add(payload.jti);
+  if (payload?.jti && payload.exp) {
+    pruneRevokedTokens();
+    revokedTokens.set(payload.jti, payload.exp);
   }
 }
 

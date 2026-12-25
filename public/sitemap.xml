@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://adwafa.github.io/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>
+  <url><loc>https://adwafa.github.io/about</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://adwafa.github.io/advertise</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>
+  <url><loc>https://adwafa.github.io/banner-ads</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>
+  <url><loc>https://adwafa.github.io/small-banner-ads</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://adwafa.github.io/sponsored-ads</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://adwafa.github.io/video-ads</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>
+  <url><loc>https://adwafa.github.io/ai-video-creation</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://adwafa.github.io/social-ads</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://adwafa.github.io/pricing</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>
+  <url><loc>https://adwafa.github.io/pay</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+  <url><loc>https://adwafa.github.io/contact</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+</urlset>

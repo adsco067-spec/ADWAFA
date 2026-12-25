@@ -196,7 +196,7 @@ export function createInitialSlots(): MainBannerSlot[] {
         'Run engaging MP4/WebM video ads at ₹30/day (₹900/month) or ₹0.25 CPV with genuine view counting and bot filtering.',
       fallbackCtaLabel: 'Explore Video Ads',
       fallbackCtaPath: '/video-ads',
-      fallbackImageUrl: '/src/assets/images/adwafa_ai_video_studio_1797869897374.jpg',
+      fallbackImageUrl: '/src/assets/images/adwafa_ai_video_studio_1797869897374.webp',
       fallbackMediaType: 'image',
     },
     {
@@ -220,7 +220,7 @@ export function createInitialSlots(): MainBannerSlot[] {
         'Turn your script, product photos, or offer brief into commercial ad creatives.',
       fallbackCtaLabel: 'Order AI Video',
       fallbackCtaPath: '/ai-video-creation',
-      fallbackImageUrl: '/src/assets/images/hero_adsco_campaign_1796916788314.jpg',
+      fallbackImageUrl: '/src/assets/images/hero_adsco_campaign_1796916788314.webp',
       fallbackMediaType: 'image',
     },
     {

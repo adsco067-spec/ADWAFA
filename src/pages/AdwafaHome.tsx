@@ -338,7 +338,7 @@ export function AdwafaHome({ data, onNavigate }: AdwafaHomeProps) {
           <article className="group bg-white border border-neutral-200 hover:border-[#0D0E12] rounded-2xl overflow-hidden flex flex-col justify-between transition-all duration-150">
             <div className="aspect-[16/9] bg-neutral-900 overflow-hidden relative">
               <ResilientImage
-                src="/src/assets/images/adwafa_ai_video_studio_1797869897374.jpg"
+                src="/src/assets/images/adwafa_ai_video_studio_1797869897374.webp"
                 alt="ADWAFA AI video production studio"
                 fallbackTitle="AI Video Creation Studio"
                 className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
@@ -366,7 +366,7 @@ export function AdwafaHome({ data, onNavigate }: AdwafaHomeProps) {
           <article className="group bg-white border border-neutral-200 hover:border-[#0D0E12] rounded-2xl overflow-hidden flex flex-col justify-between transition-all duration-150">
             <div className="aspect-[16/9] bg-neutral-900 overflow-hidden relative">
               <ResilientImage
-                src="/src/assets/images/adwafa_social_video_ads_1797869897391.jpg"
+                src="/src/assets/images/adwafa_social_video_ads_1797869897391.webp"
                 alt="YouTube and Instagram advertising setup"
                 fallbackTitle="YouTube & Instagram Ads"
                 className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"

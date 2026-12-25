@@ -81,6 +81,14 @@ export function evaluateTrackingEvent(params: {
       if (ts < cutoff) cooldownMap.delete(k);
     }
   }
+  if (rateWindowMap.size > 10_000) {
+    const cutoff = now - RATE_WINDOW_MS;
+    for (const [k, list] of rateWindowMap.entries()) {
+      const kept = list.filter((ts) => ts >= cutoff);
+      if (kept.length === 0) rateWindowMap.delete(k);
+      else rateWindowMap.set(k, kept);
+    }
+  }
 
   return { valid: true, blockReason: null, ipHash, uaSummary };
 }

@@ -425,6 +425,22 @@ export async function listCampaignsFromSupabase(): Promise<
   return { ok: true, campaigns: (data || []).map((r) => rowToCampaign(r as CampaignRow)) };
 }
 
+export async function getCampaignByIdFromSupabase(
+  id: string
+): Promise<{ ok: true; campaign: Campaign | null } | { ok: false; error: string }> {
+  const sb = getServerSupabaseClient();
+  if (!sb.configured || !sb.client) {
+    return { ok: false, error: sb.error || 'Supabase not configured.' };
+  }
+  const { data, error } = await sb.client
+    .from('campaigns')
+    .select('*')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, campaign: data ? rowToCampaign(data as CampaignRow) : null };
+}
+
 export async function upsertCampaignInSupabase(
   campaign: Campaign
 ): Promise<{ ok: true; campaign: Campaign } | { ok: false; error: string }> {

@@ -104,7 +104,7 @@ export function AdvertiserDashboard({ onNavigate, onPublicRefresh }: { onNavigat
     budget: '2000',
     startDate: new Date().toISOString().slice(0, 10),
     endDate: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
-    mediaUrl: '/src/assets/images/adwafa_slide_banner_bg_1797869896858.jpg',
+    mediaUrl: '/src/assets/images/adwafa_slide_banner_bg_1797869896858.webp',
     mediaType: 'image' as 'image' | 'video',
     frequencyCapPerSession: '10',
     cooldownMinutes: '2',

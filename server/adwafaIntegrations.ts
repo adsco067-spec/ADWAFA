@@ -25,9 +25,9 @@ export function getAdwafaIntegrationStatus(): IntegrationStatus {
       keyIdPresent: hasRazorpayKey,
       message:
         hasRazorpayKey && hasRazorpaySecret
-          ? 'Razorpay server-side order creation & HMAC signature verification enabled.'
-          : 'Razorpay credentials not set. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Secrets to enable live Razorpay Checkout; manual UPI/bank reference verification stays available.',
-      envVars: ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET'],
+          ? 'Razorpay server-side order creation & HMAC signature verification enabled (CONFIGURATION REQUIRED for live webhook secret if unset).'
+          : 'CONFIGURATION REQUIRED: Razorpay credentials not set. Add RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, and RAZORPAY_WEBHOOK_SECRET in server environment variables to enable live Razorpay Checkout and webhooks.',
+      envVars: ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'],
     },
     cloudStorage: {
       configured: hasCloudStorage,
@@ -97,4 +97,18 @@ export function verifyRazorpaySignature(params: {
   const bufB = Buffer.from(params.signature, 'utf-8');
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function verifyRazorpayWebhookSignature(rawBody: Buffer | string, signature: string): {
+  configured: boolean;
+  valid: boolean;
+} {
+  const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim();
+  if (!webhookSecret) return { configured: false, valid: false };
+  if (!signature || !rawBody) return { configured: true, valid: false };
+  const expected = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
+  const bufA = Buffer.from(expected, 'utf-8');
+  const bufB = Buffer.from(signature, 'utf-8');
+  if (bufA.length !== bufB.length) return { configured: true, valid: false };
+  return { configured: true, valid: crypto.timingSafeEqual(bufA, bufB) };
 }

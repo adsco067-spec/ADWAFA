@@ -72,7 +72,7 @@ export function AboutPage({ data, onNavigate }: CommonPageProps) {
         <div className="lg:col-span-6">
           <div className="h-full min-h-[320px] rounded-2xl overflow-hidden border border-neutral-200 bg-neutral-900">
             <ResilientImage
-              src="/src/assets/images/about_agency_team_1796916788245.jpg"
+              src="/src/assets/images/about_agency_team_1796916788245.webp"
               alt="ADWAFA platform team"
               fallbackTitle="ADWAFA Team"
               className="w-full h-full object-cover"
@@ -642,7 +642,7 @@ export function AiVideoPage({ data }: CommonPageProps) {
       heading={data.content.aiVideoHeading}
       subtitle={data.content.aiVideoBody}
       startingPrice={data.pricing.ai_video_creation.startingPrice}
-      imageUrl="/src/assets/images/adwafa_ai_video_studio_1797869897374.jpg"
+      imageUrl="/src/assets/images/adwafa_ai_video_studio_1797869897374.webp"
       whatsappNumber={data.content.whatsappNumber}
       brandName={data.content.brandName}
       packages={[
@@ -661,7 +661,7 @@ export function SocialAdsPage({ data }: CommonPageProps) {
       heading={data.content.socialAdsHeading}
       subtitle={data.content.socialAdsBody}
       startingPrice={data.pricing.social_media_ads.startingPrice}
-      imageUrl="/src/assets/images/adwafa_social_video_ads_1797869897391.jpg"
+      imageUrl="/src/assets/images/adwafa_social_video_ads_1797869897391.webp"
       whatsappNumber={data.content.whatsappNumber}
       brandName={data.content.brandName}
       packages={[

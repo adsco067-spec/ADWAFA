@@ -82,7 +82,7 @@ export function SlidingBannerCarousel({ slots, onNavigate }: SlidingBannerCarous
             className="flex transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
             style={{ transform: `translateX(-${(activeIndex % totalSlides) * 100}%)` }}
           >
-            {slides.map(({ key, slot, campaign: camp, isPairedVideo }) => {
+            {slides.map(({ key, slot, campaign: camp, isPairedVideo }, slideIdx) => {
               const isPaidAd = Boolean(camp);
               const heading = camp ? camp.title : slot.fallbackHeading;
               const description = camp ? camp.description : slot.fallbackDescription;
@@ -123,12 +123,21 @@ export function SlidingBannerCarousel({ slots, onNavigate }: SlidingBannerCarous
                         ) : null}
                       </div>
 
-                      <h1
-                        className="font-display font-bold tracking-tight text-white leading-[1.08]"
-                        style={{ fontSize: 'clamp(1.75rem, 3.2vw, 2.85rem)', textWrap: 'balance' }}
-                      >
-                        {heading}
-                      </h1>
+                      {slideIdx === 0 ? (
+                        <h1
+                          className="font-display font-bold tracking-tight text-white leading-[1.08]"
+                          style={{ fontSize: 'clamp(1.75rem, 3.2vw, 2.85rem)', textWrap: 'balance' }}
+                        >
+                          {heading}
+                        </h1>
+                      ) : (
+                        <h2
+                          className="font-display font-bold tracking-tight text-white leading-[1.08]"
+                          style={{ fontSize: 'clamp(1.75rem, 3.2vw, 2.85rem)', textWrap: 'balance' }}
+                        >
+                          {heading}
+                        </h2>
+                      )}
 
                       <p className="text-sm sm:text-base text-neutral-300 leading-relaxed max-w-xl">
                         {description}

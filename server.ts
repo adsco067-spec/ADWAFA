@@ -3,7 +3,6 @@ import express, { type Response } from 'express';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
-import { createServer as createViteServer } from 'vite';
 import { createInitialSlots, getDb, makeId, saveDb, type StoredAdwafaUser } from './server/adwafaStore.ts';
 import { formatSupabaseDbError, getServerSupabaseClient } from './server/supabaseServer.ts';
 import {
@@ -16,6 +15,7 @@ import {
   deleteCampaignInSupabase,
   deleteMediaAssetInSupabase,
   ensureUserInSupabase,
+  getCampaignByIdFromSupabase,
   getMediaAssetByIdFromSupabase,
   insertMediaAssetInSupabase,
   listBannerSlotsFromSupabase,
@@ -28,6 +28,40 @@ import {
   upsertBannerSlotInSupabase,
   upsertCampaignInSupabase,
 } from './server/supabaseMediaSync.ts';
+import {
+  deleteInquiryInSupabase,
+  deleteServiceRequestInSupabase,
+  getNextInvoiceCounterFromSupabase,
+  getPaymentByIdFromSupabase,
+  getPaymentByRazorpayOrderIdFromSupabase,
+  insertActivityLogInSupabase,
+  insertPaymentInSupabase,
+  insertTrackingEventInSupabase,
+  listActivityLogsFromSupabase,
+  listInquiriesFromSupabase,
+  listInvoicesFromSupabase,
+  listPaymentsFromSupabase,
+  listTrackingEventsFromSupabase,
+  loadPricingFromSupabase,
+  loadUpiConfigFromSupabase,
+  mapServiceRequestRow,
+  markPaymentPaidAtomicallyInSupabase,
+  savePricingToSupabase,
+  saveUpiConfigToSupabase,
+  updateInquiryInSupabase,
+  updateInvoiceStatusByPaymentIdInSupabase,
+  updatePaymentStatusInSupabase,
+  upsertInvoiceInSupabase,
+  withKeyLock,
+} from './server/supabaseDataSync.ts';
+import {
+  corsAllowlistMiddleware,
+  createRateLimiter,
+  escapeCsvCell,
+  getTrustedClientIp,
+  securityHeadersMiddleware,
+  verifyMediaMagicBytes,
+} from './server/security.ts';
 import {
   hashPassword,
   requireAdmin,
@@ -42,6 +76,7 @@ import {
   createRazorpayOrder,
   getAdwafaIntegrationStatus,
   verifyRazorpaySignature,
+  verifyRazorpayWebhookSignature,
 } from './server/adwafaIntegrations.ts';
 import { evaluateTrackingEvent } from './server/adwafaBotFilter.ts';
 import type {
@@ -163,31 +198,72 @@ function isSafeMediaUrl(raw: string): boolean {
 
 function logActivity(actorEmail: string, actorRole: string, action: string, details: string): void {
   const db = getDb();
-  db.activityLogs.unshift({
+  const entry = {
     id: makeId('log'),
     actorEmail,
     actorRole,
     action,
     details,
     createdAt: new Date().toISOString(),
-  });
+  };
+  db.activityLogs.unshift(entry);
   if (db.activityLogs.length > 400) {
     db.activityLogs = db.activityLogs.slice(0, 400);
+  }
+  const sb = getServerSupabaseClient();
+  if (sb.configured && sb.client) {
+    void insertActivityLogInSupabase(entry).then((res) => {
+      if (!res.ok) console.error('activity_logs sync error:', res.error);
+    });
+  }
+}
+
+async function recordActivity(actorEmail: string, actorRole: string, action: string, details: string): Promise<void> {
+  const db = getDb();
+  const entry = {
+    id: makeId('log'),
+    actorEmail,
+    actorRole,
+    action,
+    details,
+    createdAt: new Date().toISOString(),
+  };
+  db.activityLogs.unshift(entry);
+  if (db.activityLogs.length > 400) {
+    db.activityLogs = db.activityLogs.slice(0, 400);
+  }
+  const sb = getServerSupabaseClient();
+  if (sb.configured && sb.client) {
+    const res = await insertActivityLogInSupabase(entry);
+    if (!res.ok) console.error('activity_logs sync error:', res.error);
   }
 }
 
 function sendCsv(res: Response, filename: string, headers: string[], rows: Array<Array<string | number>>): void {
-  const escapeCell = (val: string | number) => {
-    const s = String(val ?? '');
-    if (s.includes(',') || s.includes('"') || s.includes('\n')) {
-      return `"${s.replace(/"/g, '""')}"`;
-    }
-    return s;
-  };
-  const csv = [headers.map(escapeCell).join(','), ...rows.map((r) => r.map(escapeCell).join(','))].join('\n');
+  const csv = [headers.map(escapeCsvCell).join(','), ...rows.map((r) => r.map(escapeCsvCell).join(','))].join('\n');
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.send(csv);
+}
+
+// Short-lived cache for GET /api/public/site-data (invalidated on admin/campaign writes)
+const PUBLIC_SITE_DATA_TTL_MS = 20_000;
+let publicSiteDataCache: { payload: Record<string, unknown>; expiresAt: number } | null = null;
+function invalidatePublicSiteDataCache(): void {
+  publicSiteDataCache = null;
+}
+
+// Processed Razorpay webhook event IDs (bounded memory deduplication)
+const processedWebhookEvents = new Set<string>();
+function markWebhookEventProcessed(eventId: string): boolean {
+  if (!eventId) return true;
+  if (processedWebhookEvents.has(eventId)) return false;
+  processedWebhookEvents.add(eventId);
+  if (processedWebhookEvents.size > 5000) {
+    const first = processedWebhookEvents.values().next().value;
+    if (first) processedWebhookEvents.delete(first);
+  }
+  return true;
 }
 
 function isCampaignEligible(c: Campaign): boolean {
@@ -200,12 +276,33 @@ function isCampaignEligible(c: Campaign): boolean {
   return true;
 }
 
-function generateInvoiceForPayment(db: ReturnType<typeof getDb>, payment: PaymentRecord): InvoiceRecord {
+async function generateInvoiceForPayment(
+  db: ReturnType<typeof getDb>,
+  payment: PaymentRecord
+): Promise<{ ok: true; invoice: InvoiceRecord } | { ok: false; error: string }> {
   const existing = db.invoices.find((i) => i.paymentId === payment.id);
-  if (existing) return existing;
+  if (existing) {
+    if (payment.status === 'paid' && existing.status !== 'paid') {
+      existing.status = 'paid';
+      const sb = getServerSupabaseClient();
+      if (sb.configured && sb.client) {
+        const up = await updateInvoiceStatusByPaymentIdInSupabase(payment.id, 'paid');
+        if (!up.ok) return { ok: false, error: up.error };
+      }
+    }
+    return { ok: true, invoice: existing };
+  }
   const gstRate = 18;
   const subtotalInr = Number((payment.amountInr / (1 + gstRate / 100)).toFixed(2));
   const gstAmountInr = Number((payment.amountInr - subtotalInr).toFixed(2));
+
+  const sb = getServerSupabaseClient();
+  if (sb.configured && sb.client) {
+    const remoteNext = await getNextInvoiceCounterFromSupabase();
+    if (remoteNext && remoteNext > db.invoiceCounter) {
+      db.invoiceCounter = remoteNext;
+    }
+  }
   const invNumber = `ADW-${new Date().getFullYear()}-${db.invoiceCounter++}`;
   const inv: InvoiceRecord = {
     id: makeId('inv'),
@@ -222,17 +319,43 @@ function generateInvoiceForPayment(db: ReturnType<typeof getDb>, payment: Paymen
     status: payment.status === 'paid' ? 'paid' : 'pending',
     issuedAt: new Date().toISOString(),
   };
+  if (sb.configured && sb.client) {
+    const saved = await upsertInvoiceInSupabase(inv);
+    if (!saved.ok) return { ok: false, error: saved.error };
+    db.invoices.unshift(saved.invoice);
+    return { ok: true, invoice: saved.invoice };
+  }
   db.invoices.unshift(inv);
-  return inv;
+  return { ok: true, invoice: inv };
 }
 
-function activateCampaignAfterPayment(db: ReturnType<typeof getDb>, campaignId: string | null, amountInr: number): void {
-  if (!campaignId) return;
-  const camp = db.campaigns.find((c) => c.id === campaignId);
-  if (!camp) return;
+async function activateCampaignAfterPayment(
+  db: ReturnType<typeof getDb>,
+  campaignId: string | null,
+  amountInr: number
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!campaignId) return { ok: true };
+  const sb = getServerSupabaseClient();
+  let camp: Campaign | undefined;
+  if (sb.configured && sb.client) {
+    const remote = await getCampaignByIdFromSupabase(campaignId);
+    if (!remote.ok) return { ok: false, error: remote.error };
+    if (remote.campaign) {
+      camp = remote.campaign;
+      const idx = db.campaigns.findIndex((c) => c.id === campaignId);
+      if (idx !== -1) db.campaigns[idx] = camp;
+      else db.campaigns.unshift(camp);
+    }
+  }
+  if (!camp) camp = db.campaigns.find((c) => c.id === campaignId);
+  if (!camp) return { ok: true };
+
   camp.paymentStatus = 'paid';
   if (camp.pricingModel !== 'monthly') {
-    camp.budget = Number((camp.budget + (camp.amountSpent === 0 && camp.remainingBalance === 0 && camp.budget >= amountInr ? 0 : amountInr)).toFixed(2));
+    const shouldAddToBudget = !(camp.amountSpent === 0 && camp.remainingBalance === 0 && camp.budget >= amountInr);
+    if (shouldAddToBudget) {
+      camp.budget = Number((camp.budget + amountInr).toFixed(2));
+    }
     camp.remainingBalance = Number((camp.remainingBalance + amountInr).toFixed(2));
   }
   if (camp.status === 'pending_payment') {
@@ -241,7 +364,22 @@ function activateCampaignAfterPayment(db: ReturnType<typeof getDb>, campaignId: 
     camp.status = 'active';
   }
   camp.updatedAt = new Date().toISOString();
-  void upsertCampaignInSupabase(camp);
+
+  if (sb.configured && sb.client) {
+    const saved = await upsertCampaignInSupabase(camp);
+    if (!saved.ok) return { ok: false, error: saved.error };
+    const idx = db.campaigns.findIndex((c) => c.id === campaignId);
+    if (idx !== -1) db.campaigns[idx] = saved.campaign;
+  }
+  invalidatePublicSiteDataCache();
+  return { ok: true };
+}
+
+function getMinimumRequiredPaymentInr(camp: Campaign): number {
+  if (camp.pricingModel === 'monthly') {
+    return Math.max(1, Number(camp.monthlyPackagePrice || camp.budget || 100));
+  }
+  return Math.max(100, Number(camp.budget || 500));
 }
 
 function buildSanitizedMediaName(rawTitle: string | undefined, fallbackName: string, ext: string): string {
@@ -277,12 +415,33 @@ async function syncLocalUsersAndHydrateFromSupabase(): Promise<void> {
     }
     if (changed) saveDb(db);
   }
-  // 3. Hydrate banner slots, campaigns, media_assets, site_content + ownerVideoAds
-  const [slotsRes, campRes, mediaRes, siteRes] = await Promise.all([
+  // 3. Hydrate all 13 Supabase tables into server memory (Supabase is source of truth)
+  const [
+    slotsRes,
+    campRes,
+    mediaRes,
+    siteRes,
+    pricingRes,
+    upiRes,
+    inqRes,
+    payRes,
+    invRes,
+    trkRes,
+    logRes,
+    nextCounter,
+  ] = await Promise.all([
     listBannerSlotsFromSupabase(),
     listCampaignsFromSupabase(),
     listMediaAssetsFromSupabase(),
     loadSiteBundleFromSupabase(),
+    loadPricingFromSupabase(),
+    loadUpiConfigFromSupabase(),
+    listInquiriesFromSupabase(),
+    listPaymentsFromSupabase(),
+    listInvoicesFromSupabase(),
+    listTrackingEventsFromSupabase(200),
+    listActivityLogsFromSupabase(100),
+    getNextInvoiceCounterFromSupabase(),
   ]);
   let metaChanged = false;
   if (slotsRes.ok && slotsRes.slots.length > 0) {
@@ -304,10 +463,50 @@ async function syncLocalUsersAndHydrateFromSupabase(): Promise<void> {
     db.ownerVideoAds = siteRes.bundle.ownerVideoAds;
     metaChanged = true;
   } else if (siteRes.ok && !siteRes.exists) {
-    // Seed initial site_content row into Supabase so ownerVideoAds always has a home
     await saveSiteBundleToSupabase({ content: db.siteContent, ownerVideoAds: db.ownerVideoAds }).catch(() => {});
   }
+  if (pricingRes.ok && pricingRes.pricing) {
+    db.pricing = {
+      ...db.pricing,
+      ...pricingRes.pricing,
+      main_banner: { ...db.pricing.main_banner, ...(pricingRes.pricing.main_banner ?? {}) },
+    };
+    metaChanged = true;
+  } else if (pricingRes.ok && !pricingRes.pricing) {
+    await savePricingToSupabase(db.pricing).catch(() => {});
+  }
+  if (upiRes.ok && upiRes.config) {
+    db.upiConfig = { ...db.upiConfig, ...upiRes.config };
+    metaChanged = true;
+  } else if (upiRes.ok && !upiRes.config) {
+    await saveUpiConfigToSupabase(db.upiConfig).catch(() => {});
+  }
+  if (inqRes.ok) {
+    db.inquiries = inqRes.inquiries;
+    metaChanged = true;
+  }
+  if (payRes.ok) {
+    db.payments = payRes.payments;
+    metaChanged = true;
+  }
+  if (invRes.ok) {
+    db.invoices = invRes.invoices;
+    metaChanged = true;
+  }
+  if (trkRes.ok) {
+    db.trackingEvents = trkRes.events;
+    metaChanged = true;
+  }
+  if (logRes.ok) {
+    db.activityLogs = logRes.logs;
+    metaChanged = true;
+  }
+  if (nextCounter && nextCounter > db.invoiceCounter) {
+    db.invoiceCounter = nextCounter;
+    metaChanged = true;
+  }
   if (metaChanged) saveDb(db);
+  invalidatePublicSiteDataCache();
 }
 
 async function resolveSupabaseOwnerId(userId: string): Promise<{ ok: true; userId: string } | { ok: false; error: string }> {
@@ -330,11 +529,185 @@ async function resolveSupabaseOwnerId(userId: string): Promise<{ ok: true; userI
 
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '30mb' }));
+  app.use(securityHeadersMiddleware);
+  app.use(corsAllowlistMiddleware);
+
+  // Lightweight zero-DB health-check endpoint for Render / load balancers
+  app.get('/health', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({
+      ok: true,
+      status: 'ok',
+      service: 'adwafa',
+      uptimeSeconds: Math.floor(process.uptime()),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // Rate limiters (bounded in-memory per trusted IP)
+  const authLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 25,
+    message: 'Too many authentication attempts. Please wait a few minutes and try again.',
+  });
+  const resetLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    message: 'Too many password reset attempts. Please try again later.',
+  });
+  const publicFormLimiter = createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: 20,
+    message: 'Too many submissions from this IP. Please try again in a few minutes.',
+  });
+  const uploadLimiter = createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: 40,
+    message: 'Upload rate limit reached. Please wait a moment before uploading again.',
+  });
+  const upiSubmitLimiter = createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: 10,
+    message: 'Too many submissions from this IP. Please try again in a few minutes.',
+  });
+
+  // Prepared Razorpay webhook endpoint (CONFIGURATION REQUIRED: RAZORPAY_WEBHOOK_SECRET)
+  // Must be mounted BEFORE express.json() so HMAC verifies the exact raw body bytes.
+  app.post(
+    '/api/webhooks/razorpay',
+    express.raw({ type: 'application/json', limit: '2mb' }),
+    async (req, res) => {
+      const signature = String(req.headers['x-razorpay-signature'] || '').trim();
+      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(String(req.body || ''), 'utf-8');
+      const check = verifyRazorpayWebhookSignature(rawBody, signature);
+      if (!check.configured) {
+        res.status(503).json({
+          error: 'CONFIGURATION REQUIRED: RAZORPAY_WEBHOOK_SECRET is not configured on the server.',
+        });
+        return;
+      }
+      if (!check.valid) {
+        res.status(400).json({ error: 'Invalid Razorpay webhook signature.' });
+        return;
+      }
+
+      let payload: {
+        event?: string;
+        payload?: { payment?: { entity?: { id?: string; order_id?: string; amount?: number; status?: string } } };
+      };
+      try {
+        payload = JSON.parse(rawBody.toString('utf-8'));
+      } catch {
+        res.status(400).json({ error: 'Malformed webhook JSON payload.' });
+        return;
+      }
+
+      const eventId = String(req.headers['x-razorpay-event-id'] || '');
+      if (eventId && !markWebhookEventProcessed(eventId)) {
+        res.json({ ok: true, duplicate: true });
+        return;
+      }
+
+      const eventType = String(payload?.event || '');
+      const entity = payload?.payload?.payment?.entity;
+      const orderId = entity?.order_id ? String(entity.order_id) : '';
+      const rzpPaymentId = entity?.id ? String(entity.id) : '';
+      if (!orderId) {
+        res.json({ ok: true, ignored: true });
+        return;
+      }
+
+      const sb = getServerSupabaseClient();
+      const db = getDb();
+      let payment: PaymentRecord | null = null;
+      if (sb.configured && sb.client) {
+        const found = await getPaymentByRazorpayOrderIdFromSupabase(orderId);
+        if (!found.ok) {
+          res.status(502).json({ error: found.error });
+          return;
+        }
+        payment = found.payment;
+      } else {
+        payment = db.payments.find((p) => p.razorpayOrderId === orderId) || null;
+      }
+      if (!payment) {
+        res.json({ ok: true, ignored: true });
+        return;
+      }
+
+      await withKeyLock(`pay:${payment.id}`, async () => {
+        if (eventType === 'payment.captured') {
+          const verifiedAt = new Date().toISOString();
+          if (sb.configured && sb.client) {
+            const atomic = await markPaymentPaidAtomicallyInSupabase({
+              id: payment!.id,
+              razorpayPaymentId: rzpPaymentId || undefined,
+              referenceNumber: rzpPaymentId || payment!.referenceNumber,
+              verifiedAt,
+            });
+            if (!atomic.ok) {
+              res.status(502).json({ error: atomic.error });
+              return;
+            }
+            if (!atomic.transitioned) {
+              res.json({ ok: true, alreadyPaid: true });
+              return;
+            }
+            payment = atomic.payment;
+          } else {
+            if (payment!.status === 'paid') {
+              res.json({ ok: true, alreadyPaid: true });
+              return;
+            }
+            payment!.status = 'paid';
+            payment!.razorpayPaymentId = rzpPaymentId || payment!.razorpayPaymentId;
+            payment!.referenceNumber = rzpPaymentId || payment!.referenceNumber;
+            payment!.verifiedAt = verifiedAt;
+          }
+
+          const act = await activateCampaignAfterPayment(db, payment!.campaignId, payment!.amountInr);
+          if (!act.ok) {
+            res.status(502).json({ error: act.error });
+            return;
+          }
+          await generateInvoiceForPayment(db, payment!);
+          await recordActivity(
+            payment!.advertiserEmail,
+            'razorpay_webhook',
+            'RAZORPAY_WEBHOOK_CAPTURED',
+            `Webhook verified ₹${payment!.amountInr} (${rzpPaymentId || orderId})`
+          );
+          saveDb(db);
+          res.json({ ok: true, processed: true });
+          return;
+        }
+
+        if (eventType === 'payment.failed' && payment!.status !== 'paid') {
+          if (sb.configured && sb.client) {
+            await updatePaymentStatusInSupabase(payment!.id, 'failed', { razorpayPaymentId: rzpPaymentId || undefined });
+            await updateInvoiceStatusByPaymentIdInSupabase(payment!.id, 'cancelled');
+          }
+          payment!.status = 'failed';
+          await recordActivity(
+            payment!.advertiserEmail,
+            'razorpay_webhook',
+            'RAZORPAY_WEBHOOK_FAILED',
+            `Webhook payment failed (${rzpPaymentId || orderId})`
+          );
+          saveDb(db);
+        }
+        res.json({ ok: true });
+      });
+    }
+  );
+
+  // Tight default JSON body limit (1 MB); base64 /api/upload sets its own 30 MB limit.
+  app.use(express.json({ limit: '1mb' }));
   app.use((err: { type?: string; status?: number }, _req: express.Request, res: Response, next: express.NextFunction) => {
     if (err && (err.type === 'entity.too.large' || err.status === 413)) {
-      res.status(413).json({ error: 'Upload payload is too large. Please upload a video under 50 MB or image under 10 MB.' });
+      res.status(413).json({ error: 'Request payload is too large. Please use streaming upload for large media.' });
       return;
     }
     next(err);
@@ -360,19 +733,37 @@ async function startServer() {
   // PUBLIC SITE DATA & INTEGRATIONS
   // =========================================================================
   app.get('/api/public/site-data', async (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=10, stale-while-revalidate=30');
+    if (publicSiteDataCache && Date.now() < publicSiteDataCache.expiresAt) {
+      res.json(publicSiteDataCache.payload);
+      return;
+    }
+
     const db = getDb();
     const sb = getServerSupabaseClient();
     if (sb.configured && sb.client) {
-      const [slotsRes, campRes, siteRes] = await Promise.all([
+      const [slotsRes, campRes, siteRes, pricingRes, upiRes] = await Promise.all([
         listBannerSlotsFromSupabase(),
         listCampaignsFromSupabase(),
         loadSiteBundleFromSupabase(),
+        loadPricingFromSupabase(),
+        loadUpiConfigFromSupabase(),
       ]);
       if (slotsRes.ok && slotsRes.slots.length > 0) db.mainBannerSlots = slotsRes.slots;
       if (campRes.ok) db.campaigns = campRes.campaigns;
       if (siteRes.ok && siteRes.exists) {
         if (siteRes.bundle.content) db.siteContent = { ...db.siteContent, ...siteRes.bundle.content };
         db.ownerVideoAds = siteRes.bundle.ownerVideoAds;
+      }
+      if (pricingRes.ok && pricingRes.pricing) {
+        db.pricing = {
+          ...db.pricing,
+          ...pricingRes.pricing,
+          main_banner: { ...db.pricing.main_banner, ...(pricingRes.pricing.main_banner ?? {}) },
+        };
+      }
+      if (upiRes.ok && upiRes.config) {
+        db.upiConfig = { ...db.upiConfig, ...upiRes.config };
       }
     }
 
@@ -423,7 +814,7 @@ async function startServer() {
       .sort((a, b) => b.unitRate - a.unitRate || b.createdAt.localeCompare(a.createdAt))
       .slice(0, MAX_VIDEO_AD_SLOTS);
 
-    res.json({
+    const payload = {
       content: db.siteContent,
       pricing: db.pricing,
       upiConfig: db.upiConfig,
@@ -436,96 +827,150 @@ async function startServer() {
       videoAds,
       ownerVideoAds: db.ownerVideoAds.filter((v) => v.enabled),
       integrations: getAdwafaIntegrationStatus(),
-    });
+    };
+    publicSiteDataCache = { payload, expiresAt: Date.now() + PUBLIC_SITE_DATA_TTL_MS };
+    res.json(payload);
   });
 
   // =========================================================================
   // REAL TRACKING WITH INVALID CLICK / BOT DETECTION & AUTO BUDGET CONTROL
   // =========================================================================
-  app.post('/api/track', (req, res) => {
+  app.post('/api/track', async (req, res) => {
     const { campaignId, eventType } = req.body ?? {};
     if (!campaignId || !['impression', 'click', 'video_view'].includes(eventType)) {
       res.status(400).json({ error: 'Valid campaignId and eventType are required.' });
       return;
     }
-    const db = getDb();
-    const camp = db.campaigns.find((c) => c.id === campaignId);
-    if (!camp) {
-      res.status(404).json({ error: 'Campaign not found.' });
-      return;
-    }
 
-    const clientIp = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? 'unknown').split(',')[0].trim();
-    const userAgent = String(req.headers['user-agent'] ?? '');
-    const check = evaluateTrackingEvent({
-      ip: clientIp,
-      userAgent,
-      campaignId: camp.id,
-      eventType,
-    });
-
-    let amountCharged = 0;
-    if (!check.valid) {
-      if (eventType === 'click') camp.blockedClicks += 1;
-      if (eventType === 'impression') camp.blockedImpressions += 1;
-    } else if (isCampaignEligible(camp)) {
-      if (eventType === 'impression') {
-        camp.impressions += 1;
-      } else if (eventType === 'click') {
-        camp.clicks += 1;
-        if (camp.pricingModel === 'cpc' && camp.unitRate > 0) {
-          amountCharged = Math.min(camp.unitRate, camp.remainingBalance);
-          camp.amountSpent = Number((camp.amountSpent + amountCharged).toFixed(2));
-          camp.remainingBalance = Number(Math.max(0, camp.remainingBalance - amountCharged).toFixed(2));
-          if (camp.remainingBalance < camp.unitRate) {
-            camp.status = 'budget_exhausted';
-          }
+    const safeCampaignId = String(campaignId).trim();
+    await withKeyLock(`camp:${safeCampaignId}`, async () => {
+      const db = getDb();
+      const sb = getServerSupabaseClient();
+      let camp: Campaign | undefined;
+      if (sb.configured && sb.client) {
+        const remote = await getCampaignByIdFromSupabase(safeCampaignId);
+        if (!remote.ok) {
+          res.status(502).json({ error: `Could not read campaign from Supabase: ${remote.error}` });
+          return;
         }
-      } else if (eventType === 'video_view') {
-        camp.videoViews += 1;
-        if (camp.pricingModel === 'cpv' && camp.unitRate > 0) {
-          amountCharged = Math.min(camp.unitRate, camp.remainingBalance);
-          camp.amountSpent = Number((camp.amountSpent + amountCharged).toFixed(2));
-          camp.remainingBalance = Number(Math.max(0, camp.remainingBalance - amountCharged).toFixed(2));
-          if (camp.remainingBalance < camp.unitRate) {
-            camp.status = 'budget_exhausted';
+        if (remote.campaign) {
+          camp = remote.campaign;
+          const idx = db.campaigns.findIndex((c) => c.id === safeCampaignId);
+          if (idx !== -1) db.campaigns[idx] = camp;
+          else db.campaigns.unshift(camp);
+        }
+      }
+      if (!camp) camp = db.campaigns.find((c) => c.id === safeCampaignId);
+      if (!camp) {
+        res.status(404).json({ error: 'Campaign not found.' });
+        return;
+      }
+
+      const clientIp = getTrustedClientIp(req);
+      const userAgent = String(req.headers['user-agent'] ?? '');
+      const check = evaluateTrackingEvent({
+        ip: clientIp,
+        userAgent,
+        campaignId: camp.id,
+        eventType,
+      });
+
+      let amountCharged = 0;
+      let exhaustedNow = false;
+      let dirty = false;
+      if (!check.valid) {
+        if (eventType === 'click') {
+          camp.blockedClicks += 1;
+          dirty = true;
+        }
+        if (eventType === 'impression') {
+          camp.blockedImpressions += 1;
+          dirty = true;
+        }
+      } else if (isCampaignEligible(camp)) {
+        dirty = true;
+        if (eventType === 'impression') {
+          camp.impressions += 1;
+        } else if (eventType === 'click') {
+          camp.clicks += 1;
+          if (camp.pricingModel === 'cpc' && camp.unitRate > 0) {
+            amountCharged = Number(Math.min(camp.unitRate, Math.max(0, camp.remainingBalance)).toFixed(2));
+            camp.amountSpent = Number((camp.amountSpent + amountCharged).toFixed(2));
+            camp.remainingBalance = Number(Math.max(0, camp.remainingBalance - amountCharged).toFixed(2));
+            if (camp.remainingBalance < camp.unitRate) {
+              camp.status = 'budget_exhausted';
+              exhaustedNow = true;
+            }
+          }
+        } else if (eventType === 'video_view') {
+          camp.videoViews += 1;
+          if (camp.pricingModel === 'cpv' && camp.unitRate > 0) {
+            amountCharged = Number(Math.min(camp.unitRate, Math.max(0, camp.remainingBalance)).toFixed(2));
+            camp.amountSpent = Number((camp.amountSpent + amountCharged).toFixed(2));
+            camp.remainingBalance = Number(Math.max(0, camp.remainingBalance - amountCharged).toFixed(2));
+            if (camp.remainingBalance < camp.unitRate) {
+              camp.status = 'budget_exhausted';
+              exhaustedNow = true;
+            }
           }
         }
       }
-      camp.updatedAt = new Date().toISOString();
-    }
 
-    db.trackingEvents.unshift({
-      id: makeId('trk'),
-      campaignId: camp.id,
-      campaignTitle: camp.title,
-      format: camp.format,
-      eventType,
-      valid: check.valid,
-      blockReason: check.blockReason,
-      ipHash: check.ipHash,
-      userAgentSummary: check.uaSummary,
-      amountCharged,
-      createdAt: new Date().toISOString(),
-    });
-    if (db.trackingEvents.length > 2000) {
-      db.trackingEvents = db.trackingEvents.slice(0, 2000);
-    }
+      if (dirty) {
+        camp.updatedAt = new Date().toISOString();
+      }
 
-    saveDb(db);
-    res.json({
-      ok: true,
-      valid: check.valid,
-      blockReason: check.blockReason,
-      status: camp.status,
-      targetWebsiteUrl: camp.targetWebsiteUrl,
+      const trackingEvent = {
+        id: makeId('trk'),
+        campaignId: camp.id,
+        campaignTitle: camp.title,
+        format: camp.format,
+        eventType,
+        valid: check.valid,
+        blockReason: check.blockReason,
+        ipHash: check.ipHash,
+        userAgentSummary: check.uaSummary,
+        amountCharged,
+        createdAt: new Date().toISOString(),
+      };
+
+      if (sb.configured && sb.client) {
+        if (dirty) {
+          const savedCamp = await upsertCampaignInSupabase(camp);
+          if (!savedCamp.ok) {
+            res.status(502).json({ error: `Could not persist campaign tracking to Supabase: ${savedCamp.error}` });
+            return;
+          }
+          const idx = db.campaigns.findIndex((c) => c.id === camp!.id);
+          if (idx !== -1) db.campaigns[idx] = savedCamp.campaign;
+        }
+        const savedEvt = await insertTrackingEventInSupabase(trackingEvent);
+        if (!savedEvt.ok) {
+          res.status(502).json({ error: `Could not persist tracking event to Supabase: ${savedEvt.error}` });
+          return;
+        }
+      }
+
+      db.trackingEvents.unshift(trackingEvent);
+      if (db.trackingEvents.length > 2000) {
+        db.trackingEvents = db.trackingEvents.slice(0, 2000);
+      }
+      if (exhaustedNow) invalidatePublicSiteDataCache();
+      saveDb(db);
+      res.json({
+        ok: true,
+        valid: check.valid,
+        blockReason: check.blockReason,
+        status: camp.status,
+        targetWebsiteUrl: camp.targetWebsiteUrl,
+      });
     });
   });
 
   // =========================================================================
   // PUBLIC INQUIRIES & SERVICE REQUESTS
   // =========================================================================
-  app.post('/api/public/inquiries', async (req, res) => {
+  app.post('/api/public/inquiries', publicFormLimiter, async (req, res) => {
     const { name, email, phone, company, topic, budgetRange, message } = req.body ?? {};
     if (!name || !email || !isValidEmail(String(email)) || !message) {
       res.status(400).json({ error: 'Name, valid email address, and message are required.' });
@@ -612,26 +1057,7 @@ async function startServer() {
     }
   });
 
-  function mapServiceRequestRow(row: Record<string, unknown>): ServiceRequest {
-    return {
-      id: String(row.id),
-      serviceType:
-        row.service_type === 'youtube_instagram_ads' ? 'youtube_instagram_ads' : 'ai_video_creation',
-      fullName: String(row.full_name ?? ''),
-      email: String(row.email ?? ''),
-      phone: String(row.phone ?? ''),
-      companyName: String(row.company_name ?? ''),
-      platformFocus: row.platform_focus ? String(row.platform_focus) : '',
-      budgetInr: Number(row.budget_inr ?? 0),
-      packageSelected: String(row.package_selected ?? ''),
-      brief: String(row.brief ?? ''),
-      status: row.status as ServiceRequest['status'],
-      adminNotes: String(row.admin_notes ?? ''),
-      createdAt: String(row.created_at),
-    };
-  }
-
-  app.post('/api/public/service-requests', async (req, res) => {
+  app.post('/api/public/service-requests', publicFormLimiter, async (req, res) => {
     const b = req.body ?? {};
     const serviceType = b.serviceType === 'youtube_instagram_ads' ? 'youtube_instagram_ads' : 'ai_video_creation';
     if (!b.fullName || !b.email || !isValidEmail(String(b.email)) || !b.brief) {
@@ -717,21 +1143,13 @@ async function startServer() {
     }
   });
 
-  // Public UPI payment submission rate limiter (simple IP window)
-  const publicUpiHits = new Map<string, number[]>();
-
-  app.post('/api/public/payments/upi-submit', (req, res) => {
-    const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
-    const now = Date.now();
-    const recent = (publicUpiHits.get(ip) || []).filter((ts) => now - ts < 10 * 60 * 1000);
-    if (recent.length >= 10) {
-      res.status(429).json({ error: 'Too many submissions from this IP. Please try again in a few minutes.' });
-      return;
-    }
-    recent.push(now);
-    publicUpiHits.set(ip, recent);
-
+  app.post('/api/public/payments/upi-submit', upiSubmitLimiter, async (req, res) => {
     const db = getDb();
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const upiRes = await loadUpiConfigFromSupabase();
+      if (upiRes.ok && upiRes.config) db.upiConfig = { ...db.upiConfig, ...upiRes.config };
+    }
     if (!db.upiConfig.enabled || (!db.upiConfig.upiId.trim() && !db.upiConfig.customQrUrl.trim())) {
       res.status(503).json({ error: 'UPI payments are not configured by the site owner yet.' });
       return;
@@ -758,6 +1176,11 @@ async function startServer() {
       res.status(400).json({ error: 'Please enter a valid 12-digit UPI UTR / Transaction Reference ID.' });
       return;
     }
+
+    if (sb.configured && sb.client) {
+      const remotePays = await listPaymentsFromSupabase();
+      if (remotePays.ok) db.payments = remotePays.payments;
+    }
     const dup = db.payments.find(
       (p) => p.status !== 'failed' && p.referenceNumber.toLowerCase() === cleanRef.toLowerCase()
     );
@@ -766,7 +1189,7 @@ async function startServer() {
       return;
     }
 
-    const payment: PaymentRecord = {
+    let payment: PaymentRecord = {
       id: makeId('pay'),
       campaignId: null,
       advertiserId: 'public_guest',
@@ -782,14 +1205,32 @@ async function startServer() {
       status: 'pending_verification',
       createdAt: new Date().toISOString(),
     };
+
+    if (sb.configured && sb.client) {
+      const savedPay = await insertPaymentInSupabase(payment);
+      if (!savedPay.ok) {
+        if (savedPay.code === '23505') {
+          res.status(409).json({ error: 'This UTR / Transaction Reference ID has already been submitted.' });
+          return;
+        }
+        res.status(502).json({ error: `Could not save UPI payment to Supabase: ${savedPay.error}` });
+        return;
+      }
+      payment = savedPay.payment;
+    }
     db.payments.unshift(payment);
-    const invoice = generateInvoiceForPayment(db, payment);
-    logActivity(cleanEmail, 'public', 'UPI_PAYMENT_SUBMITTED', `Public UPI ₹${payment.amountInr} ref ${cleanRef}`);
+
+    const invRes = await generateInvoiceForPayment(db, payment);
+    if (!invRes.ok) {
+      res.status(502).json({ error: `Payment saved, but invoice creation failed: ${invRes.error}` });
+      return;
+    }
+    await recordActivity(cleanEmail, 'public', 'UPI_PAYMENT_SUBMITTED', `Public UPI ₹${payment.amountInr} ref ${cleanRef}`);
     saveDb(db);
 
     res.status(201).json({
       payment,
-      invoice,
+      invoice: invRes.invoice,
       message: 'UPI payment details submitted! The Owner will verify your UTR reference and mark your invoice paid.',
     });
   });
@@ -819,7 +1260,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/bootstrap-admin', async (req, res) => {
+  app.post('/api/auth/bootstrap-admin', authLimiter, async (req, res) => {
     const db = getDb();
     const sb = getServerSupabaseClient();
     if (sb.configured && sb.client) {
@@ -871,7 +1312,7 @@ async function startServer() {
     res.status(201).json({ token, user: sanitizeUser(owner) });
   });
 
-  app.post('/api/auth/admin-login', async (req, res) => {
+  app.post('/api/auth/admin-login', authLimiter, async (req, res) => {
     const { email, password } = req.body ?? {};
     const db = getDb();
     const sb = getServerSupabaseClient();
@@ -937,7 +1378,7 @@ async function startServer() {
   });
 
   // Owner password recovery: strictly requires server-side ADMIN_PASSCODE (never open/unauthenticated).
-  app.post('/api/auth/admin-reset-password', async (req, res) => {
+  app.post('/api/auth/admin-reset-password', resetLimiter, async (req, res) => {
     const envPasscode = process.env.ADMIN_PASSCODE?.trim();
     if (!envPasscode) {
       res.status(403).json({
@@ -1033,7 +1474,7 @@ async function startServer() {
     res.json({ ok: true, message: 'Admin password updated successfully.' });
   });
 
-  app.post('/api/auth/register', async (req, res) => {
+  app.post('/api/auth/register', authLimiter, async (req, res) => {
     const { email, password, fullName, companyName, phone } = req.body ?? {};
     if (!email || !isValidEmail(String(email)) || !password || String(password).length < 8 || !fullName) {
       res.status(400).json({ error: 'Full name, valid email, and password (minimum 8 characters) are required.' });
@@ -1080,7 +1521,7 @@ async function startServer() {
     res.status(201).json({ token, user: sanitizeUser(user) });
   });
 
-  app.post('/api/auth/login', async (req, res) => {
+  app.post('/api/auth/login', authLimiter, async (req, res) => {
     const { email, password } = req.body ?? {};
     if (!email || !password) {
       res.status(400).json({ error: 'Email and password are required.' });
@@ -1132,7 +1573,7 @@ async function startServer() {
   // =========================================================================
   // SECURE MEDIA UPLOAD (STREAMING BINARY + BASE64 FALLBACK FOR IMAGES & VIDEOS)
   // =========================================================================
-  app.post('/api/upload-binary', requireAuth, (req: AuthedRequest, res) => {
+  app.post('/api/upload-binary', uploadLimiter, requireAuth, (req: AuthedRequest, res) => {
     const rawHeaderName = String(req.headers['x-file-name'] || 'upload.bin');
     let decodedFileName = rawHeaderName;
     try {
@@ -1207,6 +1648,12 @@ async function startServer() {
       settled = true;
       const fileBuffer = Buffer.concat(chunks, receivedBytes);
       chunks.length = 0;
+      if (!verifyMediaMagicBytes(fileBuffer, resolvedType.ext)) {
+        res.status(400).json({
+          error: 'File contents do not match the declared image/video format. Please upload a valid file.',
+        });
+        return;
+      }
       const displayName = buildSanitizedMediaName(decodedTitle, decodedFileName, resolvedType.ext);
       const sb = getServerSupabaseClient();
 
@@ -1279,7 +1726,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/upload', requireAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/upload', uploadLimiter, express.json({ limit: '30mb' }), requireAuth, async (req: AuthedRequest, res) => {
     const { dataUrl, fileName, title } = req.body ?? {};
     if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
       res.status(400).json({ error: 'Valid base64 dataUrl is required.' });
@@ -1307,6 +1754,12 @@ async function startServer() {
     const buffer = Buffer.from(base64Body, 'base64');
     if (buffer.length === 0) {
       res.status(400).json({ error: 'Empty file payload.' });
+      return;
+    }
+    if (!verifyMediaMagicBytes(buffer, resolvedType.ext)) {
+      res.status(400).json({
+        error: 'File contents do not match the declared image/video format. Please upload a valid file.',
+      });
       return;
     }
     const maxBytes = resolvedType.mediaType === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
@@ -1397,14 +1850,30 @@ async function startServer() {
     const db = getDb();
     const sb = getServerSupabaseClient();
     if (sb.configured && sb.client) {
-      const [slotsRes, campRes, mediaRes] = await Promise.all([
+      const [slotsRes, campRes, mediaRes, payRes, invRes, trkRes, pricingRes, upiRes] = await Promise.all([
         listBannerSlotsFromSupabase(),
         listCampaignsFromSupabase(),
         listMediaAssetsFromSupabase(),
+        listPaymentsFromSupabase(),
+        listInvoicesFromSupabase(),
+        listTrackingEventsFromSupabase(200),
+        loadPricingFromSupabase(),
+        loadUpiConfigFromSupabase(),
       ]);
       if (slotsRes.ok && slotsRes.slots.length > 0) db.mainBannerSlots = slotsRes.slots;
       if (campRes.ok) db.campaigns = campRes.campaigns;
       if (mediaRes.ok) db.mediaAssets = mediaRes.assets;
+      if (payRes.ok) db.payments = payRes.payments;
+      if (invRes.ok) db.invoices = invRes.invoices;
+      if (trkRes.ok) db.trackingEvents = trkRes.events;
+      if (pricingRes.ok && pricingRes.pricing) {
+        db.pricing = {
+          ...db.pricing,
+          ...pricingRes.pricing,
+          main_banner: { ...db.pricing.main_banner, ...(pricingRes.pricing.main_banner ?? {}) },
+        };
+      }
+      if (upiRes.ok && upiRes.config) db.upiConfig = { ...db.upiConfig, ...upiRes.config };
     }
     const uid = req.session!.userId;
     const campaigns = db.campaigns.filter((c) => c.advertiserId === uid);
@@ -1699,6 +2168,7 @@ async function startServer() {
         return;
       }
     }
+    invalidatePublicSiteDataCache();
     saveDb(db);
     res.json({ campaign: camp });
   });
@@ -1706,17 +2176,39 @@ async function startServer() {
   // Razorpay Order Creation
   app.post('/api/advertiser/payments/razorpay/order', requireAuth, async (req: AuthedRequest, res) => {
     const db = getDb();
+    const sb = getServerSupabaseClient();
     const { campaignId, amountInr } = req.body ?? {};
     const user = db.users.find((u) => u.id === req.session!.userId);
-    const camp = campaignId ? db.campaigns.find((c) => c.id === campaignId && c.advertiserId === req.session!.userId) : null;
+    let camp: Campaign | null = null;
+    if (campaignId && sb.configured && sb.client) {
+      const remote = await getCampaignByIdFromSupabase(String(campaignId));
+      if (!remote.ok) {
+        res.status(502).json({ error: `Could not read campaign from Supabase: ${remote.error}` });
+        return;
+      }
+      if (remote.campaign && remote.campaign.advertiserId === req.session!.userId) {
+        camp = remote.campaign;
+      }
+    } else if (campaignId) {
+      camp = db.campaigns.find((c) => c.id === campaignId && c.advertiserId === req.session!.userId) || null;
+    }
     if (!user || (campaignId && !camp)) {
       res.status(404).json({ error: 'Campaign or account not found.' });
       return;
     }
-    const amt = Number(amountInr || camp?.budget || 0);
-    if (!amt || amt < 100) {
+    const amt = Number(amountInr ?? camp?.budget ?? 0);
+    if (!Number.isFinite(amt) || amt < 100) {
       res.status(400).json({ error: 'Minimum payment amount is ₹100.' });
       return;
+    }
+    if (camp) {
+      const minRequired = getMinimumRequiredPaymentInr(camp);
+      if (amt < minRequired) {
+        res.status(400).json({
+          error: `Minimum payment required for this campaign is ₹${minRequired.toLocaleString('en-IN')}.`,
+        });
+        return;
+      }
     }
 
     const orderRes = await createRazorpayOrder({
@@ -1730,20 +2222,28 @@ async function startServer() {
       return;
     }
 
-    const payment: PaymentRecord = {
+    let payment: PaymentRecord = {
       id: makeId('pay'),
       campaignId: camp?.id ?? null,
       advertiserId: user.id,
       advertiserEmail: user.email,
       companyName: user.companyName || user.fullName,
       description: camp ? `${camp.title} (${camp.format.replace(/_/g, ' ')})` : 'ADWAFA Ad Wallet Deposit',
-      amountInr: amt,
+      amountInr: Math.round(amt * 100) / 100,
       provider: 'razorpay',
       razorpayOrderId: orderRes.orderId,
       referenceNumber: orderRes.orderId,
       status: 'created',
       createdAt: new Date().toISOString(),
     };
+    if (sb.configured && sb.client) {
+      const saved = await insertPaymentInSupabase(payment);
+      if (!saved.ok) {
+        res.status(502).json({ error: `Could not persist Razorpay order in Supabase: ${saved.error}` });
+        return;
+      }
+      payment = saved.payment;
+    }
     db.payments.unshift(payment);
     saveDb(db);
 
@@ -1757,46 +2257,108 @@ async function startServer() {
     });
   });
 
-  // Razorpay Server-Side Signature Verification
-  app.post('/api/advertiser/payments/razorpay/verify', requireAuth, (req: AuthedRequest, res) => {
+  // Razorpay Server-Side Signature Verification (idempotent + atomic)
+  app.post('/api/advertiser/payments/razorpay/verify', requireAuth, async (req: AuthedRequest, res) => {
     const { paymentId, razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body ?? {};
     if (!paymentId || !razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       res.status(400).json({ error: 'Missing Razorpay verification parameters.' });
       return;
     }
-    const db = getDb();
-    const payment = db.payments.find(
-      (p) => p.id === paymentId && p.advertiserId === req.session!.userId && p.razorpayOrderId === razorpay_order_id
-    );
-    if (!payment) {
-      res.status(404).json({ error: 'Payment record not found.' });
-      return;
-    }
-    const valid = verifyRazorpaySignature({
-      orderId: String(razorpay_order_id),
-      paymentId: String(razorpay_payment_id),
-      signature: String(razorpay_signature),
-    });
-    if (!valid) {
-      payment.status = 'failed';
-      saveDb(db);
-      res.status(400).json({ error: 'Razorpay signature verification failed.' });
-      return;
-    }
-    payment.status = 'paid';
-    payment.razorpayPaymentId = String(razorpay_payment_id);
-    payment.referenceNumber = String(razorpay_payment_id);
-    payment.verifiedAt = new Date().toISOString();
+    const safePayId = String(paymentId);
+    await withKeyLock(`pay:${safePayId}`, async () => {
+      const db = getDb();
+      const sb = getServerSupabaseClient();
+      let payment: PaymentRecord | null = null;
+      if (sb.configured && sb.client) {
+        const found = await getPaymentByIdFromSupabase(safePayId);
+        if (!found.ok) {
+          res.status(502).json({ error: `Could not load payment from Supabase: ${found.error}` });
+          return;
+        }
+        payment = found.payment;
+      } else {
+        payment = db.payments.find((p) => p.id === safePayId) || null;
+      }
+      if (!payment || payment.advertiserId !== req.session!.userId || payment.razorpayOrderId !== razorpay_order_id) {
+        res.status(404).json({ error: 'Payment record not found.' });
+        return;
+      }
+      const valid = verifyRazorpaySignature({
+        orderId: String(razorpay_order_id),
+        paymentId: String(razorpay_payment_id),
+        signature: String(razorpay_signature),
+      });
+      if (!valid) {
+        if (payment.status !== 'paid') {
+          payment.status = 'failed';
+          if (sb.configured && sb.client) {
+            await updatePaymentStatusInSupabase(payment.id, 'failed');
+          }
+          saveDb(db);
+        }
+        res.status(400).json({ error: 'Razorpay signature verification failed.' });
+        return;
+      }
 
-    activateCampaignAfterPayment(db, payment.campaignId, payment.amountInr);
-    const invoice = generateInvoiceForPayment(db, payment);
-    logActivity(payment.advertiserEmail, 'advertiser', 'RAZORPAY_VERIFIED', `Verified ₹${payment.amountInr} (${payment.razorpayPaymentId})`);
-    saveDb(db);
-    res.json({ payment, invoice });
+      // Strict idempotency guard: never credit a campaign twice for the same payment
+      if (payment.status === 'paid') {
+        const existingInv = db.invoices.find((i) => i.paymentId === payment!.id) || null;
+        res.json({ payment, invoice: existingInv, alreadyVerified: true });
+        return;
+      }
+
+      const verifiedAt = new Date().toISOString();
+      if (sb.configured && sb.client) {
+        const atomic = await markPaymentPaidAtomicallyInSupabase({
+          id: payment.id,
+          razorpayPaymentId: String(razorpay_payment_id),
+          referenceNumber: String(razorpay_payment_id),
+          verifiedAt,
+        });
+        if (!atomic.ok) {
+          res.status(502).json({ error: `Could not verify payment in Supabase: ${atomic.error}` });
+          return;
+        }
+        if (!atomic.transitioned) {
+          const existingInv = db.invoices.find((i) => i.paymentId === payment!.id) || null;
+          res.json({ payment: atomic.payment || payment, invoice: existingInv, alreadyVerified: true });
+          return;
+        }
+        payment = atomic.payment;
+      } else {
+        payment.status = 'paid';
+        payment.razorpayPaymentId = String(razorpay_payment_id);
+        payment.referenceNumber = String(razorpay_payment_id);
+        payment.verifiedAt = verifiedAt;
+      }
+
+      const idx = db.payments.findIndex((p) => p.id === payment!.id);
+      if (idx !== -1) db.payments[idx] = payment;
+      else db.payments.unshift(payment);
+
+      const act = await activateCampaignAfterPayment(db, payment.campaignId, payment.amountInr);
+      if (!act.ok) {
+        res.status(502).json({ error: `Payment verified, but campaign activation sync failed: ${act.error}` });
+        return;
+      }
+      const invRes = await generateInvoiceForPayment(db, payment);
+      if (!invRes.ok) {
+        res.status(502).json({ error: `Payment verified, but invoice sync failed: ${invRes.error}` });
+        return;
+      }
+      await recordActivity(
+        payment.advertiserEmail,
+        'advertiser',
+        'RAZORPAY_VERIFIED',
+        `Verified ₹${payment.amountInr} (${payment.razorpayPaymentId})`
+      );
+      saveDb(db);
+      res.json({ payment, invoice: invRes.invoice });
+    });
   });
 
   // Manual UPI / Bank Payment Reference Submission (Direct UPI QR + UTR verification)
-  app.post('/api/advertiser/payments/manual', requireAuth, (req: AuthedRequest, res) => {
+  app.post('/api/advertiser/payments/manual', requireAuth, async (req: AuthedRequest, res) => {
     const { campaignId, amountInr, referenceNumber, screenshotUrl } = req.body ?? {};
     const cleanRef = String(referenceNumber || '').trim().slice(0, 120);
     if (cleanRef.length < 6) {
@@ -1804,16 +2366,42 @@ async function startServer() {
       return;
     }
     const db = getDb();
+    const sb = getServerSupabaseClient();
     const user = db.users.find((u) => u.id === req.session!.userId);
-    const camp = campaignId ? db.campaigns.find((c) => c.id === campaignId && c.advertiserId === req.session!.userId) : null;
+    let camp: Campaign | null = null;
+    if (campaignId && sb.configured && sb.client) {
+      const remote = await getCampaignByIdFromSupabase(String(campaignId));
+      if (!remote.ok) {
+        res.status(502).json({ error: `Could not read campaign from Supabase: ${remote.error}` });
+        return;
+      }
+      if (remote.campaign && remote.campaign.advertiserId === req.session!.userId) {
+        camp = remote.campaign;
+      }
+    } else if (campaignId) {
+      camp = db.campaigns.find((c) => c.id === campaignId && c.advertiserId === req.session!.userId) || null;
+    }
     if (!user || (campaignId && !camp)) {
       res.status(404).json({ error: 'Campaign or user not found.' });
       return;
     }
-    const amt = Number(amountInr || camp?.budget || 0);
+    const amt = Number(amountInr ?? camp?.budget ?? 0);
     if (!Number.isFinite(amt) || amt < 1 || amt > 500000) {
       res.status(400).json({ error: 'Payment amount must be between ₹1 and ₹5,00,000.' });
       return;
+    }
+    if (camp) {
+      const minRequired = getMinimumRequiredPaymentInr(camp);
+      if (amt < minRequired) {
+        res.status(400).json({
+          error: `Minimum payment required for this campaign is ₹${minRequired.toLocaleString('en-IN')}.`,
+        });
+        return;
+      }
+    }
+    if (sb.configured && sb.client) {
+      const remotePays = await listPaymentsFromSupabase();
+      if (remotePays.ok) db.payments = remotePays.payments;
     }
     const dup = db.payments.find(
       (p) => p.status !== 'failed' && p.referenceNumber.toLowerCase() === cleanRef.toLowerCase()
@@ -1831,7 +2419,7 @@ async function startServer() {
       safeScreenshot = screenshotUrl.trim().slice(0, 1000);
     }
 
-    const payment: PaymentRecord = {
+    let payment: PaymentRecord = {
       id: makeId('pay'),
       campaignId: camp?.id ?? null,
       advertiserId: user.id,
@@ -1848,18 +2436,53 @@ async function startServer() {
       status: 'pending_verification',
       createdAt: new Date().toISOString(),
     };
+
+    if (sb.configured && sb.client) {
+      const savedPay = await insertPaymentInSupabase(payment);
+      if (!savedPay.ok) {
+        if (savedPay.code === '23505') {
+          res.status(409).json({ error: 'This UTR / Transaction Reference ID has already been submitted.' });
+          return;
+        }
+        res.status(502).json({ error: `Could not save manual payment in Supabase: ${savedPay.error}` });
+        return;
+      }
+      payment = savedPay.payment;
+    }
     db.payments.unshift(payment);
+
     if (camp) {
       camp.paymentStatus = 'pending_verification';
-      camp.status = 'pending_review';
+      if (camp.status === 'pending_payment') camp.status = 'pending_review';
       camp.updatedAt = new Date().toISOString();
+      if (sb.configured && sb.client) {
+        const savedCamp = await upsertCampaignInSupabase(camp);
+        if (!savedCamp.ok) {
+          res.status(502).json({ error: `Payment saved, but campaign status sync failed: ${savedCamp.error}` });
+          return;
+        }
+        camp = savedCamp.campaign;
+      }
+      const cIdx = db.campaigns.findIndex((c) => c.id === camp!.id);
+      if (cIdx !== -1) db.campaigns[cIdx] = camp;
+      invalidatePublicSiteDataCache();
     }
-    const invoice = generateInvoiceForPayment(db, payment);
-    logActivity(user.email, 'advertiser', 'MANUAL_PAYMENT_SUBMITTED', `Submitted ₹${payment.amountInr} ref ${payment.referenceNumber}`);
+
+    const invRes = await generateInvoiceForPayment(db, payment);
+    if (!invRes.ok) {
+      res.status(502).json({ error: `Payment saved, but invoice sync failed: ${invRes.error}` });
+      return;
+    }
+    await recordActivity(
+      user.email,
+      'advertiser',
+      'MANUAL_PAYMENT_SUBMITTED',
+      `Submitted ₹${payment.amountInr} ref ${payment.referenceNumber}`
+    );
     saveDb(db);
     res.status(201).json({
       payment,
-      invoice,
+      invoice: invRes.invoice,
       message: 'UPI payment reference submitted for Owner verification. Your ad will go live once verified and approved.',
     });
   });
@@ -1875,13 +2498,34 @@ async function startServer() {
     let serviceRequests = db.serviceRequests;
     const sb = getServerSupabaseClient();
     if (sb.configured && sb.client) {
-      const [srRes, slotsRes, campRes, mediaRes, siteRes, usersRes] = await Promise.all([
+      const [
+        srRes,
+        slotsRes,
+        campRes,
+        mediaRes,
+        siteRes,
+        usersRes,
+        inqRes,
+        payRes,
+        invRes,
+        trkRes,
+        logRes,
+        pricingRes,
+        upiRes,
+      ] = await Promise.all([
         sb.client.from('service_requests').select('*').order('created_at', { ascending: false }),
         listBannerSlotsFromSupabase(),
         listCampaignsFromSupabase(),
         listMediaAssetsFromSupabase(),
         loadSiteBundleFromSupabase(),
         listUsersFromSupabase(),
+        listInquiriesFromSupabase(),
+        listPaymentsFromSupabase(),
+        listInvoicesFromSupabase(),
+        listTrackingEventsFromSupabase(200),
+        listActivityLogsFromSupabase(100),
+        loadPricingFromSupabase(),
+        loadUpiConfigFromSupabase(),
       ]);
       if (!srRes.error && Array.isArray(srRes.data)) {
         serviceRequests = srRes.data.map((row) => mapServiceRequestRow(row as Record<string, unknown>));
@@ -1900,6 +2544,19 @@ async function startServer() {
           }
         }
       }
+      if (inqRes.ok) db.inquiries = inqRes.inquiries;
+      if (payRes.ok) db.payments = payRes.payments;
+      if (invRes.ok) db.invoices = invRes.invoices;
+      if (trkRes.ok) db.trackingEvents = trkRes.events;
+      if (logRes.ok) db.activityLogs = logRes.logs;
+      if (pricingRes.ok && pricingRes.pricing) {
+        db.pricing = {
+          ...db.pricing,
+          ...pricingRes.pricing,
+          main_banner: { ...db.pricing.main_banner, ...(pricingRes.pricing.main_banner ?? {}) },
+        };
+      }
+      if (upiRes.ok && upiRes.config) db.upiConfig = { ...db.upiConfig, ...upiRes.config };
     }
 
     const paidPayments = db.payments.filter((p) => p.status === 'paid');
@@ -1979,8 +2636,13 @@ async function startServer() {
       const sn = b.slotNumber === null ? null : Number(b.slotNumber);
       camp.slotNumber = sn && sn >= 1 && sn <= 6 ? Math.floor(sn) : null;
     }
-    if (b.mediaUrl && isSafeMediaUrl(String(b.mediaUrl))) {
-      camp.mediaUrl = String(b.mediaUrl).trim();
+    if (b.mediaUrl !== undefined) {
+      const candidateMedia = String(b.mediaUrl).trim();
+      if (!candidateMedia || !isSafeMediaUrl(candidateMedia)) {
+        res.status(400).json({ error: 'Invalid campaign media URL. Provide an uploaded file or valid http(s) URL.' });
+        return;
+      }
+      camp.mediaUrl = candidateMedia;
     }
     if (b.adminNote !== undefined) camp.adminNote = String(b.adminNote).slice(0, 500);
     if (typeof b.addBudgetInr === 'number' && b.addBudgetInr > 0) {
@@ -2008,7 +2670,8 @@ async function startServer() {
       }
     }
 
-    logActivity(req.session!.email, 'admin', 'UPDATE_CAMPAIGN', `Campaign "${camp.title}" -> status: ${camp.status}`);
+    invalidatePublicSiteDataCache();
+    await recordActivity(req.session!.email, 'admin', 'UPDATE_CAMPAIGN', `Campaign "${camp.title}" -> status: ${camp.status}`);
     saveDb(db);
     res.json({ campaign: camp });
   });
@@ -2038,6 +2701,7 @@ async function startServer() {
     if (target) {
       logActivity(req.session!.email, 'admin', 'DELETE_CAMPAIGN', `Deleted campaign "${target.title}"`);
     }
+    invalidatePublicSiteDataCache();
     saveDb(db);
     res.json({ ok: true });
   });
@@ -2119,12 +2783,14 @@ async function startServer() {
       }
       const idx = db.mainBannerSlots.findIndex((s) => s.slotNumber === sn);
       if (idx !== -1) db.mainBannerSlots[idx] = saved.slot;
+      invalidatePublicSiteDataCache();
       logActivity(req.session!.email, 'admin', 'UPDATE_BANNER_SLOT', `Updated main banner slot #${sn} in Supabase`);
       saveDb(db);
       res.json({ slot: saved.slot });
       return;
     }
 
+    invalidatePublicSiteDataCache();
     logActivity(req.session!.email, 'admin', 'UPDATE_BANNER_SLOT', `Updated main banner slot #${sn}`);
     saveDb(db);
     res.json({ slot });
@@ -2150,6 +2816,7 @@ async function startServer() {
         return;
       }
       db.mainBannerSlots[idx] = saved.slot;
+      invalidatePublicSiteDataCache();
       logActivity(req.session!.email, 'admin', 'RESET_BANNER_SLOT', `Reset main banner slot #${sn} to default in Supabase`);
       saveDb(db);
       res.json({ slot: saved.slot });
@@ -2157,6 +2824,7 @@ async function startServer() {
     }
 
     db.mainBannerSlots[idx] = nextSlot;
+    invalidatePublicSiteDataCache();
     logActivity(req.session!.email, 'admin', 'RESET_BANNER_SLOT', `Reset main banner slot #${sn} to default`);
     saveDb(db);
     res.json({ slot: db.mainBannerSlots[idx] });
@@ -2213,7 +2881,8 @@ async function startServer() {
     } else {
       db.ownerVideoAds.unshift(item);
     }
-    logActivity(req.session!.email, 'admin', 'CREATE_OWNER_VIDEO_AD', `Added owner video ad "${item.title}"`);
+    invalidatePublicSiteDataCache();
+    await recordActivity(req.session!.email, 'admin', 'CREATE_OWNER_VIDEO_AD', `Added owner video ad "${item.title}"`);
     saveDb(db);
     res.status(201).json({ ownerVideoAd: item });
   });
@@ -2261,6 +2930,7 @@ async function startServer() {
         return;
       }
     }
+    invalidatePublicSiteDataCache();
     saveDb(db);
     res.json({ ownerVideoAd: item });
   });
@@ -2289,7 +2959,8 @@ async function startServer() {
       }
     }
     db.ownerVideoAds = nextVideos;
-    logActivity(req.session!.email, 'admin', 'DELETE_OWNER_VIDEO_AD', `Deleted owner video ad "${target.title}"`);
+    invalidatePublicSiteDataCache();
+    await recordActivity(req.session!.email, 'admin', 'DELETE_OWNER_VIDEO_AD', `Deleted owner video ad "${target.title}"`);
     saveDb(db);
     res.json({ ok: true });
   });
@@ -2365,52 +3036,81 @@ async function startServer() {
     res.json({ ok: true, fileDeleted, keptFileBecauseReferenced: stillUsed });
   });
 
-  app.put('/api/admin/pricing', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  app.put('/api/admin/pricing', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const db = getDb();
     const b = req.body ?? {};
+    const parseFiniteNonNegative = (raw: unknown, fallback: number, label: string): number | null => {
+      if (raw === undefined || raw === null || raw === '') return fallback;
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0 || n > 10_000_000) {
+        res.status(400).json({ error: `Invalid pricing value for ${label}. Must be a finite number >= 0.` });
+        return null;
+      }
+      return Math.round(n * 100) / 100;
+    };
+
+    const nextPricing = structuredClone(db.pricing);
     if (b.main_banner) {
-      db.pricing.main_banner.monthlyPrice = Math.max(0, Number(b.main_banner.monthlyPrice ?? db.pricing.main_banner.monthlyPrice));
-      db.pricing.main_banner.cpcPrice = Math.max(0, Number(b.main_banner.cpcPrice ?? db.pricing.main_banner.cpcPrice));
-      db.pricing.main_banner.videoMonthlyPrice = Math.max(
-        0,
-        Number(b.main_banner.videoMonthlyPrice ?? db.pricing.main_banner.videoMonthlyPrice ?? 1800)
-      );
-      db.pricing.main_banner.videoCpcPrice = Math.max(
-        0,
-        Number(b.main_banner.videoCpcPrice ?? db.pricing.main_banner.videoCpcPrice ?? 5)
-      );
+      const m1 = parseFiniteNonNegative(b.main_banner.monthlyPrice, nextPricing.main_banner.monthlyPrice, 'main_banner.monthlyPrice');
+      if (m1 === null) return;
+      const m2 = parseFiniteNonNegative(b.main_banner.cpcPrice, nextPricing.main_banner.cpcPrice, 'main_banner.cpcPrice');
+      if (m2 === null) return;
+      const m3 = parseFiniteNonNegative(b.main_banner.videoMonthlyPrice, nextPricing.main_banner.videoMonthlyPrice ?? 1800, 'main_banner.videoMonthlyPrice');
+      if (m3 === null) return;
+      const m4 = parseFiniteNonNegative(b.main_banner.videoCpcPrice, nextPricing.main_banner.videoCpcPrice ?? 5, 'main_banner.videoCpcPrice');
+      if (m4 === null) return;
+      nextPricing.main_banner.monthlyPrice = m1;
+      nextPricing.main_banner.cpcPrice = m2;
+      nextPricing.main_banner.videoMonthlyPrice = m3;
+      nextPricing.main_banner.videoCpcPrice = m4;
     }
-    if (b.small_banner) {
-      db.pricing.small_banner.monthlyPrice = Math.max(0, Number(b.small_banner.monthlyPrice ?? db.pricing.small_banner.monthlyPrice));
-      db.pricing.small_banner.cpcPrice = Math.max(0, Number(b.small_banner.cpcPrice ?? db.pricing.small_banner.cpcPrice));
-    }
-    if (b.native_ad) {
-      db.pricing.native_ad.monthlyPrice = Math.max(0, Number(b.native_ad.monthlyPrice ?? db.pricing.native_ad.monthlyPrice));
-      db.pricing.native_ad.cpcPrice = Math.max(0, Number(b.native_ad.cpcPrice ?? db.pricing.native_ad.cpcPrice));
-    }
-    if (b.sticky_ad) {
-      db.pricing.sticky_ad.monthlyPrice = Math.max(0, Number(b.sticky_ad.monthlyPrice ?? db.pricing.sticky_ad.monthlyPrice));
-      db.pricing.sticky_ad.cpcPrice = Math.max(0, Number(b.sticky_ad.cpcPrice ?? db.pricing.sticky_ad.cpcPrice));
-    }
-    if (b.interstitial_ad) {
-      db.pricing.interstitial_ad.monthlyPrice = Math.max(0, Number(b.interstitial_ad.monthlyPrice ?? db.pricing.interstitial_ad.monthlyPrice));
-      db.pricing.interstitial_ad.cpcPrice = Math.max(0, Number(b.interstitial_ad.cpcPrice ?? db.pricing.interstitial_ad.cpcPrice));
-    }
-    if (b.sponsored_reminder) {
-      db.pricing.sponsored_reminder.monthlyPrice = Math.max(0, Number(b.sponsored_reminder.monthlyPrice ?? db.pricing.sponsored_reminder.monthlyPrice));
-      db.pricing.sponsored_reminder.cpcPrice = Math.max(0, Number(b.sponsored_reminder.cpcPrice ?? db.pricing.sponsored_reminder.cpcPrice));
+    const stdKeys: Array<'small_banner' | 'native_ad' | 'sticky_ad' | 'interstitial_ad' | 'sponsored_reminder'> = [
+      'small_banner',
+      'native_ad',
+      'sticky_ad',
+      'interstitial_ad',
+      'sponsored_reminder',
+    ];
+    for (const k of stdKeys) {
+      if (b[k]) {
+        const monthly = parseFiniteNonNegative(b[k].monthlyPrice, nextPricing[k].monthlyPrice, `${k}.monthlyPrice`);
+        if (monthly === null) return;
+        const cpc = parseFiniteNonNegative(b[k].cpcPrice, nextPricing[k].cpcPrice, `${k}.cpcPrice`);
+        if (cpc === null) return;
+        nextPricing[k].monthlyPrice = monthly;
+        nextPricing[k].cpcPrice = cpc;
+      }
     }
     if (b.video_ad) {
-      db.pricing.video_ad.monthlyPrice = Math.max(0, Number(b.video_ad.monthlyPrice ?? db.pricing.video_ad.monthlyPrice));
-      db.pricing.video_ad.cpvPrice = Math.max(0, Number(b.video_ad.cpvPrice ?? db.pricing.video_ad.cpvPrice));
+      const v1 = parseFiniteNonNegative(b.video_ad.monthlyPrice, nextPricing.video_ad.monthlyPrice, 'video_ad.monthlyPrice');
+      if (v1 === null) return;
+      const v2 = parseFiniteNonNegative(b.video_ad.cpvPrice, nextPricing.video_ad.cpvPrice, 'video_ad.cpvPrice');
+      if (v2 === null) return;
+      nextPricing.video_ad.monthlyPrice = v1;
+      nextPricing.video_ad.cpvPrice = v2;
     }
     if (b.ai_video_creation) {
-      db.pricing.ai_video_creation.startingPrice = Math.max(0, Number(b.ai_video_creation.startingPrice ?? db.pricing.ai_video_creation.startingPrice));
+      const a1 = parseFiniteNonNegative(b.ai_video_creation.startingPrice, nextPricing.ai_video_creation.startingPrice, 'ai_video_creation.startingPrice');
+      if (a1 === null) return;
+      nextPricing.ai_video_creation.startingPrice = a1;
     }
     if (b.social_media_ads) {
-      db.pricing.social_media_ads.startingPrice = Math.max(0, Number(b.social_media_ads.startingPrice ?? db.pricing.social_media_ads.startingPrice));
+      const s1 = parseFiniteNonNegative(b.social_media_ads.startingPrice, nextPricing.social_media_ads.startingPrice, 'social_media_ads.startingPrice');
+      if (s1 === null) return;
+      nextPricing.social_media_ads.startingPrice = s1;
     }
-    logActivity(req.session!.email, 'admin', 'UPDATE_PRICING', 'Updated platform INR pricing table.');
+
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const saved = await savePricingToSupabase(nextPricing);
+      if (!saved.ok) {
+        res.status(502).json({ error: `Could not save pricing to Supabase: ${saved.error}` });
+        return;
+      }
+    }
+    db.pricing = nextPricing;
+    invalidatePublicSiteDataCache();
+    await recordActivity(req.session!.email, 'admin', 'UPDATE_PRICING', 'Updated platform INR pricing table.');
     saveDb(db);
     res.json({ pricing: db.pricing });
   });
@@ -2474,16 +3174,18 @@ async function startServer() {
         return;
       }
     }
-    logActivity(req.session!.email, 'admin', 'UPDATE_CMS_CONTENT', 'Updated public website CMS & brand logo settings.');
+    invalidatePublicSiteDataCache();
+    await recordActivity(req.session!.email, 'admin', 'UPDATE_CMS_CONTENT', 'Updated public website CMS & brand logo settings.');
     saveDb(db);
     res.json({ content: db.siteContent });
   });
 
-  app.put('/api/admin/upi-config', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+  app.put('/api/admin/upi-config', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const db = getDb();
+    const nextConfig = structuredClone(db.upiConfig);
     const b = req.body ?? {};
     if (typeof b.enabled === 'boolean') {
-      db.upiConfig.enabled = b.enabled;
+      nextConfig.enabled = b.enabled;
     }
     if (typeof b.upiId === 'string') {
       const upi = b.upiId.trim();
@@ -2491,13 +3193,13 @@ async function startServer() {
         res.status(400).json({ error: 'Enter a valid UPI ID (for example: 9876543210@ybl or name@okaxis).' });
         return;
       }
-      db.upiConfig.upiId = upi;
+      nextConfig.upiId = upi;
     }
     if (typeof b.mobileNumber === 'string') {
-      db.upiConfig.mobileNumber = b.mobileNumber.trim().slice(0, 20);
+      nextConfig.mobileNumber = b.mobileNumber.trim().slice(0, 20);
     }
     if (typeof b.payeeName === 'string') {
-      db.upiConfig.payeeName = (b.payeeName.trim() || 'ADWAFA').slice(0, 80);
+      nextConfig.payeeName = (b.payeeName.trim() || 'ADWAFA').slice(0, 80);
     }
     if (typeof b.customQrUrl === 'string') {
       const qr = b.customQrUrl.trim();
@@ -2505,15 +3207,26 @@ async function startServer() {
         res.status(400).json({ error: 'Custom QR URL must be an uploaded image (/uploads/...) or valid http(s) URL.' });
         return;
       }
-      db.upiConfig.customQrUrl = qr.slice(0, 1000);
+      nextConfig.customQrUrl = qr.slice(0, 1000);
     }
     if (typeof b.preferCustomQr === 'boolean') {
-      db.upiConfig.preferCustomQr = b.preferCustomQr;
+      nextConfig.preferCustomQr = b.preferCustomQr;
     }
     if (typeof b.instructions === 'string') {
-      db.upiConfig.instructions = b.instructions.trim().slice(0, 600);
+      nextConfig.instructions = b.instructions.trim().slice(0, 600);
     }
-    logActivity(
+
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const saved = await saveUpiConfigToSupabase(nextConfig);
+      if (!saved.ok) {
+        res.status(502).json({ error: `Could not save UPI settings to Supabase: ${saved.error}` });
+        return;
+      }
+    }
+    db.upiConfig = nextConfig;
+    invalidatePublicSiteDataCache();
+    await recordActivity(
       req.session!.email,
       'admin',
       'UPDATE_UPI_CONFIG',
@@ -2523,69 +3236,199 @@ async function startServer() {
     res.json({ upiConfig: db.upiConfig });
   });
 
-  app.post('/api/admin/payments/:id/verify', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
-    const db = getDb();
-    const payment = db.payments.find((p) => p.id === req.params.id);
-    if (!payment) {
-      res.status(404).json({ error: 'Payment not found.' });
-      return;
-    }
-    payment.status = 'paid';
-    payment.verifiedAt = new Date().toISOString();
-    activateCampaignAfterPayment(db, payment.campaignId, payment.amountInr);
-    const inv = db.invoices.find((i) => i.paymentId === payment.id);
-    if (inv) {
-      inv.status = 'paid';
-    } else {
-      generateInvoiceForPayment(db, payment);
-    }
-    logActivity(req.session!.email, 'admin', 'VERIFY_PAYMENT', `Verified ₹${payment.amountInr} (${payment.referenceNumber})`);
-    saveDb(db);
-    res.json({ payment });
-  });
-
-  app.post('/api/admin/payments/:id/reject', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
-    const db = getDb();
-    const payment = db.payments.find((p) => p.id === req.params.id);
-    if (!payment) {
-      res.status(404).json({ error: 'Payment not found.' });
-      return;
-    }
-    payment.status = 'failed';
-    if (payment.campaignId) {
-      const camp = db.campaigns.find((c) => c.id === payment.campaignId);
-      if (camp && camp.paymentStatus === 'pending_verification') {
-        camp.paymentStatus = 'unpaid';
-        camp.status = 'pending_payment';
-        camp.updatedAt = new Date().toISOString();
-        void upsertCampaignInSupabase(camp);
+  app.post('/api/admin/payments/:id/verify', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const payId = String(req.params.id);
+    await withKeyLock(`pay:${payId}`, async () => {
+      const db = getDb();
+      const sb = getServerSupabaseClient();
+      let payment: PaymentRecord | null = null;
+      if (sb.configured && sb.client) {
+        const found = await getPaymentByIdFromSupabase(payId);
+        if (!found.ok) {
+          res.status(502).json({ error: `Could not read payment from Supabase: ${found.error}` });
+          return;
+        }
+        payment = found.payment;
+      } else {
+        payment = db.payments.find((p) => p.id === payId) || null;
       }
-    }
-    const inv = db.invoices.find((i) => i.paymentId === payment.id);
-    if (inv) {
-      inv.status = 'cancelled';
-    }
-    logActivity(req.session!.email, 'admin', 'REJECT_PAYMENT', `Rejected ₹${payment.amountInr} (${payment.referenceNumber})`);
-    saveDb(db);
-    res.json({ payment });
+      if (!payment) {
+        res.status(404).json({ error: 'Payment not found.' });
+        return;
+      }
+
+      // Strict idempotency guard: prevent double-crediting on repeated Verify clicks
+      if (payment.status === 'paid') {
+        res.json({ payment, alreadyVerified: true });
+        return;
+      }
+
+      const verifiedAt = new Date().toISOString();
+      if (sb.configured && sb.client) {
+        const atomic = await markPaymentPaidAtomicallyInSupabase({
+          id: payment.id,
+          verifiedAt,
+        });
+        if (!atomic.ok) {
+          res.status(502).json({ error: `Could not verify payment in Supabase: ${atomic.error}` });
+          return;
+        }
+        if (!atomic.transitioned) {
+          res.json({ payment: atomic.payment || payment, alreadyVerified: true });
+          return;
+        }
+        payment = atomic.payment;
+      } else {
+        payment.status = 'paid';
+        payment.verifiedAt = verifiedAt;
+      }
+
+      const pIdx = db.payments.findIndex((p) => p.id === payment!.id);
+      if (pIdx !== -1) db.payments[pIdx] = payment;
+      else db.payments.unshift(payment);
+
+      const act = await activateCampaignAfterPayment(db, payment.campaignId, payment.amountInr);
+      if (!act.ok) {
+        res.status(502).json({ error: `Payment verified, but campaign activation sync failed: ${act.error}` });
+        return;
+      }
+      const invRes = await generateInvoiceForPayment(db, payment);
+      if (!invRes.ok) {
+        res.status(502).json({ error: `Payment verified, but invoice sync failed: ${invRes.error}` });
+        return;
+      }
+      invalidatePublicSiteDataCache();
+      await recordActivity(
+        req.session!.email,
+        'admin',
+        'VERIFY_PAYMENT',
+        `Verified ₹${payment.amountInr} (${payment.referenceNumber})`
+      );
+      saveDb(db);
+      res.json({ payment, invoice: invRes.invoice });
+    });
   });
 
-  app.patch('/api/admin/inquiries/:id', requireAuth, requireAdmin, (req, res) => {
+  app.post('/api/admin/payments/:id/reject', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const payId = String(req.params.id);
+    await withKeyLock(`pay:${payId}`, async () => {
+      const db = getDb();
+      const sb = getServerSupabaseClient();
+      let payment: PaymentRecord | null = null;
+      if (sb.configured && sb.client) {
+        const found = await getPaymentByIdFromSupabase(payId);
+        if (!found.ok) {
+          res.status(502).json({ error: `Could not read payment from Supabase: ${found.error}` });
+          return;
+        }
+        payment = found.payment;
+      } else {
+        payment = db.payments.find((p) => p.id === payId) || null;
+      }
+      if (!payment) {
+        res.status(404).json({ error: 'Payment not found.' });
+        return;
+      }
+      if (payment.status === 'paid') {
+        res.status(409).json({ error: 'Cannot reject a payment that has already been verified as paid.' });
+        return;
+      }
+
+      if (sb.configured && sb.client) {
+        const up = await updatePaymentStatusInSupabase(payment.id, 'failed');
+        if (!up.ok) {
+          res.status(502).json({ error: `Could not reject payment in Supabase: ${up.error}` });
+          return;
+        }
+        if (up.payment) payment = up.payment;
+        await updateInvoiceStatusByPaymentIdInSupabase(payment.id, 'cancelled');
+      } else {
+        payment.status = 'failed';
+      }
+
+      const pIdx = db.payments.findIndex((p) => p.id === payment!.id);
+      if (pIdx !== -1) db.payments[pIdx] = payment;
+
+      if (payment.campaignId) {
+        let camp: Campaign | undefined;
+        if (sb.configured && sb.client) {
+          const remote = await getCampaignByIdFromSupabase(payment.campaignId);
+          if (remote.ok && remote.campaign) camp = remote.campaign;
+        }
+        if (!camp) camp = db.campaigns.find((c) => c.id === payment!.campaignId);
+        if (camp && camp.paymentStatus === 'pending_verification') {
+          camp.paymentStatus = 'unpaid';
+          camp.status = 'pending_payment';
+          camp.updatedAt = new Date().toISOString();
+          if (sb.configured && sb.client) {
+            const savedCamp = await upsertCampaignInSupabase(camp);
+            if (!savedCamp.ok) {
+              res.status(502).json({ error: `Payment rejected, but campaign sync failed: ${savedCamp.error}` });
+              return;
+            }
+          }
+          const cIdx = db.campaigns.findIndex((c) => c.id === camp!.id);
+          if (cIdx !== -1) db.campaigns[cIdx] = camp;
+        }
+      }
+      const inv = db.invoices.find((i) => i.paymentId === payment!.id);
+      if (inv) inv.status = 'cancelled';
+      invalidatePublicSiteDataCache();
+      await recordActivity(
+        req.session!.email,
+        'admin',
+        'REJECT_PAYMENT',
+        `Rejected ₹${payment.amountInr} (${payment.referenceNumber})`
+      );
+      saveDb(db);
+      res.json({ payment });
+    });
+  });
+
+  app.patch('/api/admin/inquiries/:id', requireAuth, requireAdmin, async (req, res) => {
+    const id = String(req.params.id);
+    const updates: { status?: ContactInquiry['status']; admin_notes?: string } = {};
+    if (['new', 'replied', 'closed'].includes(req.body?.status)) updates.status = req.body.status;
+    if (typeof req.body?.adminNotes === 'string') updates.admin_notes = req.body.adminNotes.slice(0, 1000);
+
+    const sb = getServerSupabaseClient();
+    let updatedFromSupabase: ContactInquiry | null = null;
+    if (sb.configured && sb.client) {
+      const up = await updateInquiryInSupabase(id, updates);
+      if (!up.ok) {
+        res.status(502).json({ error: `Could not update inquiry in Supabase: ${up.error}` });
+        return;
+      }
+      updatedFromSupabase = up.inquiry;
+    }
+
     const db = getDb();
-    const inq = db.inquiries.find((i) => i.id === req.params.id);
-    if (!inq) {
+    const inq = db.inquiries.find((i) => i.id === id);
+    if (!inq && !updatedFromSupabase) {
       res.status(404).json({ error: 'Inquiry not found.' });
       return;
     }
-    if (['new', 'replied', 'closed'].includes(req.body?.status)) inq.status = req.body.status;
-    if (typeof req.body?.adminNotes === 'string') inq.adminNotes = req.body.adminNotes.slice(0, 1000);
-    saveDb(db);
-    res.json({ inquiry: inq });
+    if (inq) {
+      if (updates.status) inq.status = updates.status;
+      if (typeof updates.admin_notes === 'string') inq.adminNotes = updates.admin_notes;
+      saveDb(db);
+    }
+    res.json({ inquiry: updatedFromSupabase || inq });
   });
 
-  app.delete('/api/admin/inquiries/:id', requireAuth, requireAdmin, (req, res) => {
+  app.delete('/api/admin/inquiries/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const id = String(req.params.id);
+    const sb = getServerSupabaseClient();
+    if (sb.configured && sb.client) {
+      const del = await deleteInquiryInSupabase(id);
+      if (!del.ok) {
+        res.status(502).json({ error: `Could not delete inquiry from Supabase: ${del.error}` });
+        return;
+      }
+    }
     const db = getDb();
-    db.inquiries = db.inquiries.filter((i) => i.id !== req.params.id);
+    db.inquiries = db.inquiries.filter((i) => i.id !== id);
+    await recordActivity(req.session!.email, 'admin', 'DELETE_INQUIRY', `Deleted inquiry ${id}`);
     saveDb(db);
     res.json({ ok: true });
   });
@@ -2639,15 +3482,15 @@ async function startServer() {
     const id = String(req.params.id);
     const sb = getServerSupabaseClient();
     if (sb.configured && sb.client) {
-      try {
-        await sb.client.from('service_requests').delete().eq('id', id);
-      } catch {
-        // Proceed to clean local mirror even if remote delete is temporarily unavailable
+      const del = await deleteServiceRequestInSupabase(id);
+      if (!del.ok) {
+        res.status(502).json({ error: `Could not delete service request from Supabase: ${del.error}` });
+        return;
       }
     }
     const db = getDb();
     db.serviceRequests = db.serviceRequests.filter((s) => s.id !== id);
-    logActivity(req.session!.email, 'admin', 'DELETE_SERVICE_REQUEST', `Deleted service request ${id}`);
+    await recordActivity(req.session!.email, 'admin', 'DELETE_SERVICE_REQUEST', `Deleted service request ${id}`);
     saveDb(db);
     res.json({ ok: true });
   });
@@ -2740,7 +3583,26 @@ async function startServer() {
   // VITE / STATIC SERVING
   // =========================================================================
   const isProd = process.env.NODE_ENV === 'production';
+  const publicDir = path.resolve(process.cwd(), isProd ? 'dist' : 'public');
+  app.get('/robots.txt', (_req, res) => {
+    const file = path.join(publicDir, 'robots.txt');
+    if (fs.existsSync(file)) {
+      res.type('text/plain').sendFile(file);
+    } else {
+      res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /adwafa.html\nDisallow: /dashboard\nDisallow: /api/\n');
+    }
+  });
+  app.get('/sitemap.xml', (_req, res) => {
+    const file = path.join(publicDir, 'sitemap.xml');
+    if (fs.existsSync(file)) {
+      res.type('application/xml').sendFile(file);
+    } else {
+      res.status(404).type('text/plain').send('Sitemap not found.');
+    }
+  });
+
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -2763,8 +3625,21 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.use(
+      express.static(distDir, {
+        maxAge: '7d',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'API route not found.' });
+        return;
+      }
       const indexHtml = path.join(distDir, 'index.html');
       if (fs.existsSync(indexHtml)) {
         res.sendFile(indexHtml);
@@ -2775,12 +3650,20 @@ async function startServer() {
   }
 
   const port = Number(process.env.PORT || 3000);
-  app.listen(port, '0.0.0.0', () => {
+  const server = app.listen(port, '0.0.0.0', () => {
     console.log(`ADWAFA platform listening on http://0.0.0.0:${port}`);
     void syncLocalUsersAndHydrateFromSupabase().catch((err) => {
       console.error('Supabase initial hydration warning:', err instanceof Error ? err.message : err);
     });
   });
+
+  const gracefulShutdown = (signal: string) => {
+    console.log(`Received ${signal}; closing ADWAFA HTTP server gracefully.`);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 10_000).unref();
+  };
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
 startServer().catch((err) => {
